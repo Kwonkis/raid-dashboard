@@ -52,8 +52,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-      - run: pip install -q -r requirements.txt
+      # 필요한 라이브러리를 여기서 직접 설치한다 (requirements.txt 를 읽지 않음)
+      - run: pip install -q requests PyYAML matplotlib gspread
 
       - name: 연결 점검 (check)
         if: github.event_name == 'workflow_dispatch' && inputs.command == 'check'
