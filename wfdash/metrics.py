@@ -1,0 +1,385 @@
+"""원본(raw) → 대시보드용 데이터셋(dataset.json) 과 CSV."""
+from __future__ import annotations
+
+import csv
+import json
+import statistics
+from datetime import datetime, timedelta, timezone
+
+from . import config as C
+
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+ROLE_KO = {"tank": "탱커", "healer": "힐러", "dps": "딜러"}
+
+
+def load_raw() -> list[dict]:
+    if not C.RAW_DIR.exists():
+        return []
+    raws = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(C.RAW_DIR.glob("*.json"))]
+    return sorted(raws, key=lambda r: r["base"]["startTime"])
+
+
+def roster_and_zones() -> tuple[list[str], list[int]]:
+    names, zones = set(), set()
+    for raw in load_raw():
+        z = (raw["base"].get("zone") or {}).get("id")
+        if z:
+            zones.add(z)
+        for a in (raw["base"].get("masterData") or {}).get("actors") or []:
+            names.add(a["name"])
+    return sorted(names), sorted(zones)
+
+
+def week_of(ms: float, wk: dict) -> tuple[str, str]:
+    """주간 초기화 기준 주차. (정렬용 키, 표시 이름)"""
+    tz = timezone(timedelta(hours=wk["utc_offset_hours"]))
+    local = datetime.fromtimestamp(ms / 1000, tz) - timedelta(hours=wk["start_hour"])
+    back = (local.weekday() - WEEKDAYS.index(wk["start_weekday"])) % 7
+    start = (local - timedelta(days=back)).date()
+    return start.isoformat(), f"{start.month}/{start.day} 주"
+
+
+def _entries(table) -> list[dict]:
+    if not isinstance(table, dict):
+        return []
+    data = table.get("data", table)
+    return (data or {}).get("entries") or []
+
+
+def _roles(pd) -> dict[int, tuple[str, str]]:
+    """playerDetails → {actor id: (역할, 전문화)}"""
+    if not isinstance(pd, dict):
+        return {}
+    d = pd.get("data", pd) or {}
+    d = d.get("playerDetails", d) or {}
+    out = {}
+    for key, role in (("tanks", "tank"), ("healers", "healer"), ("dps", "dps")):
+        for p in d.get(key) or []:
+            specs = p.get("specs") or []
+            spec = (specs[0].get("spec") if specs and isinstance(specs[0], dict) else "") or ""
+            out[p.get("id")] = (role, spec)
+    return out
+
+
+def _aura_id(a: dict):
+    return a.get("ability") or a.get("abilityGameID") or a.get("guid")
+
+
+def _parse_lookup(rank_block) -> dict[tuple[int, str], float]:
+    """rankings JSON → {(전투 id, 캐릭터명): 파스%}"""
+    out = {}
+    if not isinstance(rank_block, dict):
+        return out
+    for row in rank_block.get("data") or []:
+        fid = row.get("fightID")
+        for role in (row.get("roles") or {}).values():
+            for ch in (role or {}).get("characters") or []:
+                if ch.get("rankPercent") is not None:
+                    out[(fid, ch.get("name"))] = float(ch["rankPercent"])
+    return out
+
+
+def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
+    th = cfg["thresholds"]
+    site_host = cfg["wcl"]["site_host"]
+    overrides = cfg.get("roster_overrides") or {}
+    fights_out, pf_out, deaths_out, kicks_out, reports_out = [], [], [], [], []
+    weeks: dict[str, str] = {}
+    encounters: dict[int, dict] = {}
+    players: dict[str, dict] = {}
+    rankings_seen = False
+
+    for raw in load_raw():
+        base = raw["base"]
+        code = base["code"]
+        t0 = base["startTime"]
+        zone = base.get("zone") or {}
+        wkey, wlabel = week_of(t0, cfg["week"])
+        weeks[wkey] = wlabel
+        actors = {a["id"]: a for a in (base.get("masterData") or {}).get("actors") or []}
+        fights = base.get("fights") or []
+        reports_out.append({
+            "code": code, "title": base.get("title"), "start": t0, "end": base.get("endTime") or t0, "week": wkey,
+            "zone": zone.get("name"), "url": f"https://{site_host}/reports/{code}",
+        })
+        ev = raw.get("events") or {}
+        fmeta = {f["id"]: f for f in fights}
+
+        def fight_of(e):
+            if e.get("fight") in fmeta:
+                return e["fight"]
+            ts = e.get("timestamp", -1)
+            for f in fights:
+                if f["startTime"] <= ts <= f["endTime"]:
+                    return f["id"]
+            return None
+
+        auras: dict[tuple, set] = {}
+        for e in ev.get("combatant") or []:
+            auras[(fight_of(e), e.get("sourceID"))] = {_aura_id(a) for a in e.get("auras") or []}
+        cast_cnt: dict[tuple, int] = {}
+        for e in ev.get("casts") or []:
+            k = (fight_of(e), e.get("sourceID"), e.get("abilityGameID"))
+            cast_cnt[k] = cast_cnt.get(k, 0) + 1
+        avoid: dict[tuple, list] = {}
+        for e in ev.get("avoid") or []:
+            k = (fight_of(e), e.get("targetID"), e.get("abilityGameID"))
+            a = avoid.setdefault(k, [0, 0])
+            a[0] += 1
+            a[1] += int(e.get("amount") or 0) + int(e.get("absorbed") or 0)
+        kicks: dict[tuple, int] = {}
+        kicked_spell: dict[tuple, int] = {}
+        for e in ev.get("interrupts") or []:
+            fid = fight_of(e)
+            kicks[(fid, e.get("sourceID"))] = kicks.get((fid, e.get("sourceID")), 0) + 1
+            sp = e.get("extraAbilityGameID")
+            kicked_spell[(fid, sp)] = kicked_spell.get((fid, sp), 0) + 1
+        disp: dict[tuple, int] = {}
+        for e in ev.get("dispels") or []:
+            k = (fight_of(e), e.get("sourceID"))
+            disp[k] = disp.get(k, 0) + 1
+        enemy_done: dict[tuple, int] = {}
+        for e in ev.get("enemy_casts") or []:
+            k = (fight_of(e), e.get("abilityGameID"))
+            enemy_done[k] = enemy_done.get(k, 0) + 1
+
+        rk = raw.get("rankings") or {}
+        parse_dps = _parse_lookup(rk.get("dps"))
+        parse_hps = _parse_lookup(rk.get("hps"))
+        rankings_seen = rankings_seen or bool(parse_dps or parse_hps)
+
+        for f in fights:
+            fid = f["id"]
+            dur = max((f["endTime"] - f["startTime"]) / 1000.0, 1.0)
+            kill = bool(f.get("kill"))
+            enc = f.get("encounterID") or 0
+            encounters.setdefault(enc, {"id": enc, "name": f.get("name"), "zone": zone.get("name"),
+                                        "zone_id": zone.get("id"), "first_seen": t0 + f["startTime"]})
+            tables = (raw.get("fights") or {}).get(str(fid)) or {}
+            dd = {e.get("id"): e for e in _entries(tables.get("dd")) if e.get("id") in actors}
+            hl = {e.get("id"): e for e in _entries(tables.get("hl")) if e.get("id") in actors}
+            roles = _roles(tables.get("pd"))
+            dlist = sorted((e for e in _entries(tables.get("dt")) if e.get("id") in actors),
+                           key=lambda e: e.get("timestamp") or 0)
+            counted = dlist if kill else dlist[: int(th["wipe_death_cutoff"])]
+            death_info: dict[int, dict] = {}
+            for order, e in enumerate(dlist, 1):
+                kb = e.get("killingBlow") or e.get("ability") or {}
+                t_s = round(((e.get("timestamp") or f["startTime"]) - f["startTime"]) / 1000.0, 1)
+                is_counted = e in counted
+                name = actors[e["id"]]["name"]
+                deaths_out.append({"report": code, "fight": fid, "enc": enc, "week": wkey, "name": name,
+                                   "t": t_s, "ability": kb.get("name") or "알 수 없음",
+                                   "order": order, "counted": is_counted})
+                if is_counted and e["id"] not in death_info:
+                    death_info[e["id"]] = {"t": t_s, "order": order, "ability": kb.get("name") or "알 수 없음"}
+
+            ids = sorted(set(dd) | set(hl) | {i for i in roles if i in actors})
+            rows = []
+            for pid in ids:
+                a = actors[pid]
+                name = a["name"]
+                dmg = (dd.get(pid) or {}).get("total") or 0
+                heal = (hl.get(pid) or {}).get("total") or 0
+                role, spec = roles.get(pid, (None, ""))
+                role = overrides.get(name) or role or ("healer" if heal > dmg * 1.5 else "dps")
+                src = hl if role == "healer" else dd
+                active_ms = (src.get(pid) or {}).get("activeTime")
+                rows.append({
+                    "report": code, "fight": fid, "enc": enc, "week": wkey, "kill": kill,
+                    "name": name, "cls": a.get("subType") or "", "spec": spec, "role": role,
+                    "dps": round(dmg / dur, 1), "hps": round(heal / dur, 1),
+                    "active": round(min(active_ms / (dur * 1000) * 100, 100), 1) if active_ms is not None else None,
+                    "_pid": pid,
+                })
+                p = players.setdefault(name, {"name": name, "cls": a.get("subType") or "", "role": role, "spec": spec})
+                p.update({"role": role, "spec": spec or p.get("spec", "")})
+
+            for role, key in (("dps", "dps"), ("healer", "hps")):
+                vals = [r[key] for r in rows if r["role"] == role and r[key] > 0]
+                med = statistics.median(vals) if vals else None
+                for r in rows:
+                    if r["role"] == role:
+                        r["idx"] = round(r[key] / med * 100, 1) if med else None
+            judge = dur >= th["min_fight_seconds"]
+            for r in rows:
+                pid = r.pop("_pid")
+                name, role = r["name"], r["role"]
+                r.setdefault("idx", None)
+                r["parse"] = (parse_hps if role == "healer" else parse_dps).get((fid, name))
+                d = death_info.get(pid)
+                r["died"] = bool(d)
+                r["death_t"] = d["t"] if d else None
+                r["death_by"] = d["ability"] if d else None
+                r["first_death"] = bool(d and d["order"] == 1)
+                # 도핑: True/False, 규칙 미설정이거나 정보가 없으면 None
+                cons = {}
+                have = auras.get((fid, pid))
+                for rule in rules["consumables"]:
+                    if role not in rule["roles"]:
+                        continue
+                    if not rule["configured"] or have is None:
+                        cons[rule["key"]] = None
+                    else:
+                        cons[rule["key"]] = any(i in have for i in rule["spell_ids"])
+                r["cons"] = cons
+                uses = {}
+                for rule in rules["casts"]:
+                    if role not in rule["roles"]:
+                        continue
+                    uses[rule["key"]] = sum(cast_cnt.get((fid, pid, i), 0) for i in rule["spell_ids"]) \
+                        if rule["configured"] else None
+                r["uses"] = uses
+                hits, amount, detail = 0, 0, {}
+                for rule in rules["avoidable"]:
+                    if not rule["configured"] or rule["encounter_id"] not in (0, enc):
+                        continue
+                    h = sum(avoid.get((fid, pid, i), [0, 0])[0] for i in rule["spell_ids"])
+                    am = sum(avoid.get((fid, pid, i), [0, 0])[1] for i in rule["spell_ids"])
+                    if h:
+                        detail[rule["label"]] = h
+                    hits += h
+                    amount += am
+                any_avoid = any(x["configured"] for x in rules["avoidable"])
+                r["avoid_hits"] = hits if any_avoid else None
+                r["avoid_dmg"] = amount if any_avoid else None
+                r["avoid_detail"] = detail
+                r["kicks"] = kicks.get((fid, pid), 0)
+                r["dispels"] = disp.get((fid, pid), 0)
+
+                flags = []
+                if judge:
+                    if any(v is False for k, v in cons.items()
+                           if next(x for x in rules["consumables"] if x["key"] == k)["required"]):
+                        flags.append("도핑 누락")
+                    lim = th["active_pct_min"].get(role)
+                    if r["active"] is not None and lim and not r["died"] and r["active"] < lim:
+                        flags.append("저활동")
+                    if r["avoid_hits"] is not None and r["avoid_hits"] > th["avoid_hits_max"]:
+                        flags.append("피할 수 있는 피해")
+                    if d and d["t"] <= dur * th["early_death_pct"] / 100:
+                        flags.append("이른 사망")
+                    for rule in rules["casts"]:
+                        if rule["required"] and uses.get(rule["key"]) == 0:
+                            flags.append(f"{rule['label']} 미사용")
+                r["flags"] = flags
+                pf_out.append(r)
+
+            for rule in rules["must_interrupt"]:
+                if not rule["configured"] or rule["encounter_id"] not in (0, enc):
+                    continue
+                done = sum(enemy_done.get((fid, i), 0) for i in rule["spell_ids"])
+                cut = sum(kicked_spell.get((fid, i), 0) for i in rule["spell_ids"])
+                if done or cut:
+                    kicks_out.append({"report": code, "fight": fid, "enc": enc, "week": wkey,
+                                      "label": rule["label"], "missed": done, "cut": cut})
+
+            pct = f.get("fightPercentage")
+            if pct is None:
+                pct = f.get("bossPercentage")
+            fights_out.append({
+                "report": code, "fight": fid, "enc": enc, "boss": f.get("name"), "week": wkey,
+                "start": t0 + f["startTime"], "dur": round(dur), "kill": kill,
+                "left": 0 if kill else (round(float(pct), 1) if pct is not None else None),
+                "size": f.get("size"), "raid_dps": round(sum(r["dps"] for r in rows)),
+                "deaths": len(counted), "n": len(rows),
+                "url": f"https://{site_host}/reports/{code}#fight={fid}",
+            })
+
+    rank_file = C.DATA_DIR / "rankings.json"
+    extras = json.loads(rank_file.read_text(encoding="utf-8")) if rank_file.exists() else {}
+    allstars = {}
+    for name, zs in (extras.get("players") or {}).items():
+        for z, zr in zs.items():
+            stars = zr.get("allStars") or []
+            if stars or zr.get("bestPerformanceAverage") is not None:
+                s = stars[0] if stars else {}
+                allstars.setdefault(name, {})[z] = {
+                    "points": s.get("points"), "rank": s.get("rank"), "region_rank": s.get("regionRank"),
+                    "server_rank": s.get("serverRank"), "best_avg": zr.get("bestPerformanceAverage")}
+
+    dataset = {
+        "meta": {
+            "guild": cfg["guild"]["name"], "faction": cfg["guild"]["faction"],
+            "region": str(cfg["guild"]["region"]).upper(), "server": cfg["guild"]["server_slug"],
+            "generated_at": datetime.now(timezone(timedelta(hours=cfg["week"]["utc_offset_hours"]))).strftime("%Y-%m-%d %H:%M"),
+            "guild_url": f"https://{site_host}/guild/id/{cfg['guild']['id']}",
+            "demo": demo, "parses": rankings_seen, "thresholds": th,
+        },
+        "weeks": [{"key": k, "label": v} for k, v in sorted(weeks.items())],
+        "encounters": sorted(encounters.values(), key=lambda e: e["first_seen"]),
+        "players": sorted(players.values(), key=lambda p: (["tank", "healer", "dps"].index(p["role"]), p["name"])),
+        "reports": reports_out, "fights": fights_out, "pf": pf_out, "deaths": deaths_out, "kicks": kicks_out,
+        "rules": {g: [{"key": r["key"], "label": r["label"], "configured": r["configured"],
+                       "required": r["required"]} for r in rules[g]] for g in rules},
+        "rankings": {"guild": extras.get("guild") or {}, "players": allstars},
+    }
+    C.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    (C.DATA_DIR / "dataset.json").write_text(json.dumps(dataset, ensure_ascii=False), encoding="utf-8")
+    return dataset
+
+
+# ---- 표(구글 시트·CSV 공용) -------------------------------------------------
+def tables(ds: dict) -> dict[str, list[list]]:
+    """시트 탭 이름 → 행 목록(첫 행은 머리글)."""
+    wl = {w["key"]: w["label"] for w in ds["weeks"]}
+    boss = {e["id"]: e["name"] for e in ds["encounters"]}
+    yn = lambda v: "" if v is None else ("O" if v else "X")
+    cons = [r for r in ds["rules"]["consumables"]]
+    casts = [r for r in ds["rules"]["casts"]]
+
+    t_f = [["주차", "리포트", "전투", "네임드", "결과", "남은 체력%", "전투시간(초)", "공대 DPS", "사망 수", "로그"]]
+    for f in ds["fights"]:
+        t_f.append([wl[f["week"]], f["report"], f["fight"], f["boss"], "처치" if f["kill"] else "전멸",
+                    f["left"], f["dur"], f["raid_dps"], f["deaths"], f["url"]])
+
+    t_p = [["주차", "리포트", "전투", "네임드", "결과", "캐릭터", "직업", "역할", "DPS", "HPS", "공대 내 지수",
+            "파스%", "활동시간%", "사망", "사망 시점(초)", "사망 원인", "피할 수 있는 피해(회)", "차단", "해제"]
+           + [f"도핑:{r['label']}" for r in cons] + [f"사용:{r['label']}" for r in casts] + ["표시 항목"]]
+    for r in ds["pf"]:
+        t_p.append([wl[r["week"]], r["report"], r["fight"], boss.get(r["enc"]), "처치" if r["kill"] else "전멸",
+                    r["name"], r["cls"], ROLE_KO[r["role"]], r["dps"], r["hps"], r["idx"], r["parse"], r["active"],
+                    yn(r["died"]) if r["died"] else "", r["death_t"], r["death_by"], r["avoid_hits"],
+                    r["kicks"], r["dispels"]]
+                   + [yn(r["cons"].get(c["key"])) for c in cons]
+                   + [r["uses"].get(c["key"]) for c in casts] + [", ".join(r["flags"])])
+
+    t_d = [["주차", "리포트", "전투", "네임드", "캐릭터", "사망 순서", "사망 시점(초)", "사망 원인", "개인 사망 집계"]]
+    for d in ds["deaths"]:
+        t_d.append([wl[d["week"]], d["report"], d["fight"], boss.get(d["enc"]), d["name"], d["order"], d["t"],
+                    d["ability"], yn(d["counted"])])
+
+    # 주차 × 인원 요약: 처치 전투 기준
+    agg: dict[tuple, dict] = {}
+    for r in ds["pf"]:
+        a = agg.setdefault((r["week"], r["name"]), {"role": r["role"], "idx": [], "parse": [], "active": [],
+                                                    "deaths": 0, "fights": 0, "flags": 0})
+        a["fights"] += 1
+        a["deaths"] += 1 if r["died"] else 0
+        a["flags"] += len(r["flags"])
+        if r["kill"]:
+            for k in ("idx", "parse", "active"):
+                if r[k] is not None:
+                    a[k].append(r[k])
+    avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None
+    t_w = [["주차", "캐릭터", "역할", "참여 전투", "공대 내 지수(처치 평균)", "파스%(처치 평균)",
+            "활동시간%(처치 평균)", "사망", "표시 항목 수"]]
+    for (wk, name), a in sorted(agg.items()):
+        t_w.append([wl[wk], name, ROLE_KO[a["role"]], a["fights"], avg(a["idx"]), avg(a["parse"]),
+                    avg(a["active"]), a["deaths"], a["flags"]])
+    return {"data_주차요약": t_w, "data_전투": t_f, "data_인원별전투": t_p, "data_사망": t_d}
+
+
+CSV_NAMES = {"data_주차요약": "weekly", "data_전투": "fights", "data_인원별전투": "player_fights", "data_사망": "deaths"}
+
+
+def write_csv(ds: dict, out=None, excel: bool = True) -> None:
+    """집계 표를 CSV로. 웹에 같이 올려 구글 시트 IMPORTDATA 로 읽을 수 있게 영문 파일명을 쓴다.
+
+    excel=True 면 엑셀에서 한글이 깨지지 않게 BOM 을 붙인다(웹 게시용은 BOM 없이).
+    """
+    out = out or C.OUT_DIR / "csv"
+    out.mkdir(parents=True, exist_ok=True)
+    for name, rows in tables(ds).items():
+        with open(out / f"{CSV_NAMES[name]}.csv", "w", newline="", encoding="utf-8-sig" if excel else "utf-8") as fh:
+            csv.writer(fh).writerows(rows)

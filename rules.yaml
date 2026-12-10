@@ -1,0 +1,53 @@
+# 주문 ID 사전. 포에버는 신규 콘텐츠라 첫 로그를 본 뒤 채워야 합니다.
+#   python -m wfdash spells <리포트코드>   ← 후보 주문 ID와 이름을 뽑아 줍니다.
+# spell_ids 가 비어 있는 규칙은 대시보드에서 '규칙 미설정'으로 표시되고 판정에 쓰이지 않습니다.
+
+# 전투 시작 시점에 걸려 있어야 하는 버프 (하나라도 있으면 충족)
+consumables:
+  - key: flask
+    label: 영약
+    spell_ids: []
+    roles: [tank, healer, dps]
+  - key: food
+    label: 음식
+    spell_ids: []
+    roles: [tank, healer, dps]
+  - key: weapon
+    label: 무기 강화
+    spell_ids: []
+    roles: [tank, dps]
+
+# 전투 중 사용했는지 보는 주문 (required: true 이면 0회일 때 표시)
+casts:
+  - key: potion
+    label: 전투 물약
+    category: potion
+    spell_ids: []
+    roles: [dps, healer]
+    required: true
+  - key: healthstone
+    label: 생명석·치유 물약
+    category: defensive
+    spell_ids: []
+    roles: [tank, healer, dps]
+    required: false
+  - key: defensive
+    label: 개인 생존기
+    category: defensive
+    spell_ids: []
+    roles: [tank, healer, dps]
+    required: false
+
+# 피할 수 있는 피해 (바닥, 정면 범위기 등). encounter_id: 0 이면 모든 네임드에 적용
+avoidable:
+  - key: example_void
+    label: (예시) 바닥
+    encounter_id: 0
+    spell_ids: []
+
+# 반드시 끊어야 하는 적 주문
+must_interrupt:
+  - key: example_cast
+    label: (예시) 차단 대상 주문
+    encounter_id: 0
+    spell_ids: []

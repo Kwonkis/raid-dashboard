@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>공대 대시보드</title>
+<style>
+:root{
+  color-scheme: light;
+  --page:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666;
+  --grid:#e7e7e7; --axis:#c2c2c2; --border:rgba(11,11,11,.10);
+  --series:#257de0; --muted:#c9ccd1; --wash:rgba(37,125,224,.10);
+  --good:#0aac23; --warn:#fbb315; --crit:#dc3c3d; --chip:#f1f1f1;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme: dark;
+    --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
+    --grid:#303030; --axis:#474747; --border:rgba(255,255,255,.10);
+    --series:#338ced; --muted:#4a4d52; --wash:rgba(51,140,237,.14);
+    --good:#0aac23; --warn:#fbb315; --crit:#eb6263; --chip:#262626;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}
+a{color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 48px}
+header.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin-bottom:12px}
+header.top h1{font-size:22px;margin:0;font-weight:650}
+header.top .sub{color:var(--ink2);font-size:13px}
+.demo{background:var(--chip);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px}
+nav.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--grid);margin-bottom:12px}
+nav.tabs button{appearance:none;border:0;background:none;color:var(--ink2);font:inherit;padding:8px 12px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+nav.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--series);font-weight:600}
+.filters{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:14px}
+.filters:empty{display:none}
+.filters label{color:var(--ink2);font-size:13px;display:flex;align-items:center;gap:6px}
+select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:6px;padding:4px 8px;max-width:100%}
+.grid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.heroRow{grid-template-columns:minmax(240px,1fr) 2.4fr}
+@media (max-width:720px){.heroRow{grid-template-columns:minmax(0,1fr)}}
+.g2{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px;min-width:0}
+.card h2{font-size:14px;margin:0 0 2px;font-weight:600}
+.card .note{color:var(--ink2);font-size:12px;margin:0 0 10px}
+.tile .label{color:var(--ink2);font-size:12px}
+.tile .value{font-size:26px;font-weight:650;line-height:1.25}
+.tile .delta{font-size:12px;color:var(--ink2)}
+.hero .value{font-size:52px;font-weight:650;line-height:1.1}
+.meter{height:8px;border-radius:999px;background:var(--wash);overflow:hidden;min-width:60px}
+.meter > i{display:block;height:100%;background:var(--series);border-radius:999px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--grid);white-space:nowrap;vertical-align:middle}
+th{color:var(--ink2);font-weight:500;font-size:12px;vertical-align:bottom}
+td.wrap{white-space:normal;min-width:190px}
+th.c,th.num{white-space:normal;word-break:keep-all;min-width:44px;max-width:88px;line-height:1.3;vertical-align:bottom}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.c,th.c{text-align:center}
+tr.grp td{color:var(--ink2);font-size:12px;border-bottom:0;padding-top:12px}
+tr.sel td{background:var(--wash)}
+.name{font-weight:550;cursor:pointer;text-decoration:underline;text-decoration-color:var(--axis);text-underline-offset:3px}
+.cls{color:var(--ink2);font-size:12px;margin-left:6px}
+.ic{display:inline-flex;align-items:center;gap:3px;font-size:12px}
+.ic b{font-size:13px}
+.ic.good b{color:var(--good)} .ic.bad b{color:var(--crit)} .ic.warn b{color:var(--warn)}
+.ic.na{color:var(--ink2)}
+.chip{display:inline-block;background:var(--chip);border-radius:999px;padding:1px 8px;font-size:12px;margin:1px 3px 1px 0}
+.bar{display:inline-block;height:8px;border-radius:0 4px 4px 0;background:var(--series);vertical-align:middle;margin-right:6px}
+.heat td.cell{text-align:center;font-variant-numeric:tabular-nums;border-bottom:2px solid var(--surface);border-right:2px solid var(--surface);min-width:64px;cursor:default}
+.heat td.cell:focus,.mark:focus{outline:2px solid var(--ink);outline-offset:-2px}
+.scale{display:flex;align-items:center;gap:6px;color:var(--ink2);font-size:12px;margin-top:8px}
+.scale i{display:inline-block;width:22px;height:10px}
+svg text{fill:var(--ink2);font-size:11px;font-family:inherit}
+svg .val{fill:var(--ink);font-size:11px;font-weight:600}
+.tog{appearance:none;border:1px solid var(--axis);background:none;color:var(--ink2);font:inherit;font-size:12px;border-radius:6px;padding:2px 8px;cursor:pointer;float:right}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface);padding:6px 9px;border-radius:6px;font-size:12px;line-height:1.45;max-width:260px;z-index:9;display:none;white-space:pre-line}
+#tip strong{font-size:13px}
+.empty{color:var(--ink2);padding:18px 0;text-align:center}
+footer{color:var(--ink2);font-size:12px;margin-top:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><h1 id="title"></h1><span class="sub" id="subtitle"></span></header>
+  <div class="demo" id="demo" hidden>⚠ 데모 화면입니다. 아래 이름과 수치는 화면 구성을 보여 주기 위해 지어낸 가짜 데이터입니다.</div>
+  <nav class="tabs" id="tabs" role="tablist"></nav>
+  <div class="filters" id="filters"></div>
+  <main id="view"></main>
+  <footer id="foot"></footer>
+</div>
+<div id="tip" role="status"></div>
+<script>
+const DS = /*__DATA__*/null;
+
+/* ---------- 작은 도구들 ---------- */
+const NS = "http://www.w3.org/2000/svg";
+function h(tag, attrs, ...kids){
+  const el = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs||{})){
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()){ if (kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return el;
+}
+function s(tag, attrs, ...kids){
+  const el = document.createElementNS(NS, tag);
+  for (const [k,v] of Object.entries(attrs||{})) if (v != null) el.setAttribute(k, v);
+  for (const kid of kids.flat()) if (kid != null) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+const fmt = n => n == null ? "–" : Math.round(n).toLocaleString("ko-KR");
+const fmt1 = n => n == null ? "–" : (Math.round(n*10)/10).toLocaleString("ko-KR");
+const mmss = t => t == null ? "–" : Math.floor(t/60) + ":" + String(Math.round(t%60)).padStart(2,"0");
+const avg = xs => { xs = xs.filter(x => x != null); return xs.length ? xs.reduce((a,b)=>a+b,0)/xs.length : null; };
+const sum = xs => xs.reduce((a,b)=>a+(b||0),0);
+const ROLE = {tank:"탱커", healer:"힐러", dps:"딜러"};
+const dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+const RAMP_L = ["#cce3fd","#9dc8f7","#6aabf1","#338ced","#2370cd","#1757ac","#0e3d7e"];
+const rampColor = t => { const r = dark() ? [...RAMP_L].reverse() : RAMP_L; return r[Math.max(0, Math.min(r.length-1, Math.floor(t*r.length)))]; };
+const inkOn = hex => { const n = parseInt(hex.slice(1),16), L = (0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255)); return L > 150 ? "#0b0b0b" : "#ffffff"; };
+
+const tipEl = document.getElementById("tip");
+function tip(el, lines){
+  // lines: [강조 값, 설명...] — 값이 먼저, 이름이 뒤
+  const show = e => {
+    tipEl.replaceChildren(h("strong", null, lines[0]), ...lines.slice(1).map(l => h("div", null, l)));
+    tipEl.style.display = "block";
+    const r = e.clientX != null && e.type !== "focus" ? {x:e.clientX, y:e.clientY} : (() => { const b = el.getBoundingClientRect(); return {x:b.left+b.width/2, y:b.top}; })();
+    const w = tipEl.offsetWidth, hh = tipEl.offsetHeight;
+    tipEl.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.x + 12)) + "px";
+    tipEl.style.top = Math.max(6, r.y - hh - 10) + "px";
+  };
+  const hide = () => tipEl.style.display = "none";
+  el.addEventListener("pointermove", show); el.addEventListener("pointerleave", hide);
+  el.addEventListener("focus", show); el.addEventListener("blur", hide);
+  el.setAttribute("tabindex", "0");
+  return el;
+}
+const icon = (state, label) => {
+  // 상태는 색만으로 전달하지 않는다: 기호 + 글자
+  const map = {good:["✓","충족"], bad:["✗","누락"], warn:["!","주의"], na:["–","미설정"]};
+  const [g, d] = map[state];
+  return h("span", {class:"ic "+state, title: label || d}, h("b", null, g), label || "");
+};
+function card(title, note, ...body){
+  return h("section", {class:"card"}, h("h2", null, title), note ? h("p", {class:"note"}, note) : null, ...body);
+}
+function tile(label, value, delta){
+  return h("div", {class:"card tile"}, h("div", {class:"label"}, label), h("div", {class:"value"}, value), delta ? h("div", {class:"delta"}, delta) : null);
+}
+function dataTable(head, rows, opt={}){
+  const t = h("table", {class: opt.cls||""});
+  t.append(h("thead", null, h("tr", null, head.map(c => h("th", {class: c.cls}, c.label)))));
+  const tb = h("tbody");
+  for (const r of rows){
+    if (r.group){ tb.append(h("tr", {class:"grp"}, h("td", {colspan: head.length}, r.group))); continue; }
+    const tr = h("tr", {class: r.cls, onclick: r.onclick, style: r.onclick ? {cursor:"pointer"} : null});
+    r.cells.forEach((c,i) => tr.append(c && c.nodeType && c.tagName === "TD" ? c : h("td", {class: head[i].cls}, c)));
+    tb.append(tr);
+  }
+  t.append(tb);
+  return h("div", {class:"scroll"}, t);
+}
+/* 차트 + '표로 보기' 전환 */
+function chartCard(title, note, svg, tableHead, tableRows){
+  const tbl = dataTable(tableHead, tableRows.map(c => ({cells:c}))); tbl.hidden = true;
+  const btn = h("button", {class:"tog", onclick: () => { tbl.hidden = !tbl.hidden; svg.style.display = tbl.hidden ? "" : "none"; btn.textContent = tbl.hidden ? "표로 보기" : "차트로 보기"; }}, "표로 보기");
+  return h("section", {class:"card"}, btn, h("h2", null, title), note ? h("p", {class:"note"}, note) : null, svg, tbl);
+}
+function niceMax(v){ if (!(v > 0)) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1,2,2.5,5,10]) if (v <= m*p) return m*p; return 10*p; }
+
+function columnChart(points, unit){            // points: [{label, value}]
+  const W = 520, H = 220, L = 40, R = 12, T = 18, B = 28, iw = W-L-R, ih = H-T-B;
+  const max = niceMax(Math.max(...points.map(p => p.value||0)));
+  const svg = s("svg", {viewBox:`0 0 ${W} ${H}`, width:"100%", role:"img"});
+  for (let i = 0; i <= 4; i++){ const y = T + ih - ih*i/4; svg.append(s("line", {x1:L, x2:W-R, y1:y, y2:y, stroke: i ? "var(--grid)" : "var(--axis)"}), s("text", {x:L-6, y:y+4, "text-anchor":"end"}, fmt(max*i/4))); }
+  const band = iw / points.length, bw = Math.min(24, band*0.6);
+  points.forEach((p,i) => {
+    const x = L + band*i + band/2, bh = ih*(p.value||0)/max, y = T + ih - bh;
+    const r = Math.min(4, bh);
+    const path = s("path", {class:"mark", d:`M${x-bw/2},${T+ih} V${y+r} Q${x-bw/2},${y} ${x-bw/2+r},${y} H${x+bw/2-r} Q${x+bw/2},${y} ${x+bw/2},${y+r} V${T+ih} Z`, fill:"var(--series)"});
+    const hit = s("rect", {x:x-band/2, y:T, width:band, height:ih, fill:"transparent"});
+    tip(hit, [fmt(p.value) + (unit||""), p.label]);
+    svg.append(path, hit, s("text", {x, y:H-8, "text-anchor":"middle"}, p.label), s("text", {class:"val", x, y:y-5, "text-anchor":"middle"}, fmt(p.value)));
+  });
+  return svg;
+}
+function lineChart(points, unit, opt={}){         // 단일 계열
+  const W = 520, H = 220, L = 48, R = 62, T = 18, B = 28, iw = W-L-R, ih = H-T-B;
+  const vals = points.map(p => p.value).filter(v => v != null);
+  const svg = s("svg", {viewBox:`0 0 ${W} ${H}`, width:"100%", role:"img"});
+  if (!vals.length){ svg.append(s("text", {x:W/2, y:H/2, "text-anchor":"middle"}, "표시할 값이 없습니다")); return svg; }
+  let min = 0, max = opt.max ?? niceMax(Math.max(...vals) * 1.05);
+  if (opt.zero === false){            // 0에서 시작하지 않는 축: 눈금이 10 단위로 떨어지게
+    const lo = Math.min(...vals, opt.ref ?? Infinity), hi = Math.max(...vals, opt.ref ?? -Infinity);
+    min = Math.floor(lo/20)*20; max = min + Math.max(1, Math.ceil((hi*1.02 - min)/40))*40;
+  }
+  const X = i => L + (points.length === 1 ? iw/2 : iw*i/(points.length-1)), Y = v => T + ih - ih*(v-min)/(max-min);
+  for (let i = 0; i <= 4; i++){ const y = T + ih - ih*i/4; svg.append(s("line", {x1:L, x2:W-R, y1:y, y2:y, stroke: i ? "var(--grid)" : "var(--axis)"}), s("text", {x:L-6, y:y+4, "text-anchor":"end"}, fmt(min+(max-min)*i/4))); }
+  if (opt.ref != null && opt.ref >= min && opt.ref <= max){ const y = Y(opt.ref); svg.append(s("line", {x1:L, x2:W-R, y1:y, y2:y, stroke:"var(--axis)"}), s("text", {x:W-R+4, y:y+4}, opt.refLabel||"")); }
+  const pts = points.map((p,i) => p.value == null ? null : [X(i), Y(p.value)]);
+  const d = pts.filter(Boolean).map((p,i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+  svg.append(s("path", {d, fill:"none", stroke:"var(--series)", "stroke-width":2, "stroke-linejoin":"round", "stroke-linecap":"round"}));
+  const cross = s("line", {y1:T, y2:T+ih, stroke:"var(--axis)", visibility:"hidden"}); svg.append(cross);
+  points.forEach((p,i) => {
+    svg.append(s("text", {x:X(i), y:H-8, "text-anchor":"middle"}, p.label));
+    if (!pts[i]) return;
+    svg.append(s("circle", {cx:pts[i][0], cy:pts[i][1], r:4, fill:"var(--series)", stroke:"var(--surface)", "stroke-width":2}));
+    const bw = points.length === 1 ? iw : iw/(points.length-1);
+    const hit = s("rect", {class:"mark", x:pts[i][0]-bw/2, y:T, width:bw, height:ih, fill:"transparent"});
+    tip(hit, [(p.value >= 1000 ? fmt(p.value) : fmt1(p.value)) + (unit||""), p.label]);
+    hit.addEventListener("pointerenter", () => { cross.setAttribute("x1", pts[i][0]); cross.setAttribute("x2", pts[i][0]); cross.setAttribute("visibility","visible"); });
+    hit.addEventListener("pointerleave", () => cross.setAttribute("visibility","hidden"));
+    svg.append(hit);
+  });
+  const last = [...pts].reverse().find(Boolean), lastV = [...points].reverse().find(p => p.value != null);
+  svg.append(s("text", {class:"val", x:last[0]+8, y:last[1]+4}, lastV.value >= 1000 ? fmt(lastV.value) : fmt1(lastV.value)));
+  return svg;
+}
+function rankedBars(items, unit){              // [{label, value}] 큰 순서
+  const max = Math.max(...items.map(i => i.value), 1);
+  return h("div", null, items.map(it => {
+    const row = h("div", {class:"mark", style:{display:"grid", gridTemplateColumns:"minmax(90px,150px) 1fr 44px", gap:"8px", alignItems:"center", padding:"4px 0"}},
+      h("span", {style:{overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}, it.label),
+      h("span", null, h("i", {class:"bar", style:{width:(it.value/max*100)+"%", height:"10px", margin:0}})),
+      h("span", {style:{textAlign:"right", fontVariantNumeric:"tabular-nums", fontWeight:600}}, fmt(it.value)));
+    return tip(row, [fmt(it.value) + (unit||""), it.label]);
+  }));
+}
+
+/* ---------- 데이터 준비 ---------- */
+const WEEKS = DS.weeks, LATEST = WEEKS.length ? WEEKS[WEEKS.length-1].key : null;
+const WL = Object.fromEntries(WEEKS.map(w => [w.key, w.label]));
+const ENC = Object.fromEntries(DS.encounters.map(e => [e.id, e]));
+const MINF = DS.meta.thresholds.min_fight_seconds, PARSE = DS.meta.parses;
+const FDUR = Object.fromEntries(DS.fights.map(f => [f.report+"#"+f.fight, f.dur]));
+const judged = r => FDUR[r.report+"#"+r.fight] >= MINF;
+const state = {tab:"raid", week:LATEST, enc:null, fight:null, player:null, metric:"idx"};
+const pfBy = (pred) => DS.pf.filter(pred);
+function weekStat(name, wk, metric){
+  const rows = pfBy(r => r.name === name && r.week === wk);
+  if (!rows.length) return null;
+  if (metric === "deaths") return rows.filter(r => r.died).length;
+  if (metric === "flags") return sum(rows.map(r => r.flags.length));
+  const kills = rows.filter(r => r.kill);
+  return avg((kills.length ? kills : rows).map(r => r[metric]));
+}
+function consRate(rows){                         // 도핑 준수율: 설정된 필수 규칙만
+  let ok = 0, all = 0;
+  for (const r of rows) if (judged(r)) for (const v of Object.values(r.cons)) if (v !== null){ all++; if (v) ok++; }
+  return all ? ok/all*100 : null;
+}
+function goPlayer(name){ state.player = name; state.tab = "player"; render(); scrollTo(0,0); }
+const nameCell = p => h("td", null, h("span", {class:"name", onclick: e => { e.stopPropagation(); goPlayer(p.name); }}, p.name), h("span", {class:"cls"}, [p.cls, p.spec].filter(Boolean).join(" · ")));
+const consCell = v => v === null || v === undefined ? icon("na") : icon(v ? "good" : "bad");
+const flagChips = flags => flags.length ? flags.map(f => h("span", {class:"chip"}, "! " + f)) : "";
+
+/* ---------- 화면: 공대 현황 ---------- */
+function viewRaid(){
+  const root = h("div", {class:"grid"});
+  if (!DS.fights.length){ root.append(h("div", {class:"card empty"}, "아직 수집된 전투가 없습니다. 레이드 후 수집을 실행하면 채워집니다.")); return root; }
+  const wk = LATEST, prev = WEEKS.length > 1 ? WEEKS[WEEKS.length-2].key : null;
+  const fW = w => DS.fights.filter(f => f.week === w);
+  const killed = new Set(DS.fights.filter(f => f.kill).map(f => f.enc));
+  const killedW = new Set(fW(wk).filter(f => f.kill).map(f => f.enc));
+  const wipes = w => fW(w).filter(f => !f.kill).length;
+  const deaths = w => sum(fW(w).map(f => f.deaths));
+  const cr = w => consRate(pfBy(r => r.week === w));
+  const act = w => avg(pfBy(r => r.week === w && r.kill && r.role === "dps").map(r => r.active));
+  const d = (a, b, unit) => { if (b == null || a == null) return null; const v = Math.round((a-b)*10)/10; return v === 0 ? "지난주와 같음" : `지난주 대비 ${v > 0 ? "+" : ""}${fmt1(v)}${unit}`; };
+  const hero = h("div", {class:"card tile hero"}, h("div", {class:"label"}, `${WL[wk]} 처치 네임드`),
+    h("div", {class:"value"}, `${killedW.size} / ${DS.encounters.length}`),
+    h("div", {class:"meter", style:{margin:"8px 0 4px"}}, h("i", {style:{width:(killedW.size/DS.encounters.length*100)+"%"}})),
+    h("div", {class:"delta"}, `누적 처치 ${killed.size} / ${DS.encounters.length} (로그에 등장한 네임드 기준)`));
+  const c = cr(wk);
+  const tiles = h("div", {class:"grid tiles"},
+    tile("전멸 횟수", fmt(wipes(wk)), prev ? d(wipes(wk), wipes(prev), "회") : null),
+    tile("개인 사망", fmt(deaths(wk)), prev ? d(deaths(wk), deaths(prev), "회") : null),
+    tile("도핑 준수율", c == null ? "미설정" : fmt1(c) + "%", c != null && prev ? d(c, cr(prev), "%p") : (c == null ? "rules.yaml 에 주문 ID 필요" : null)),
+    tile("딜러 활동시간 (처치)", act(wk) == null ? "–" : fmt1(act(wk)) + "%", prev ? d(act(wk), act(prev), "%p") : null));
+  root.append(h("div", {class:"grid heroRow"}, hero, tiles));
+
+  // 순위·올스타
+  const gr = DS.rankings.guild, stars = DS.rankings.players;
+  const rankRows = [];
+  for (const [z, p] of Object.entries(gr)) rankRows.push(`존 ${z}: 세계 ${p.worldRank?.number ?? "–"}위 · 지역 ${p.regionRank?.number ?? "–"}위 · 서버 ${p.serverRank?.number ?? "–"}위`);
+  const starList = Object.entries(stars).map(([n, zs]) => ({name:n, ...Object.values(zs)[0]})).filter(x => x.points != null).sort((a,b) => b.points-a.points);
+  root.append(card("길드 순위와 올스타", "와우로그 랭킹 기준",
+    rankRows.length || starList.length
+      ? h("div", null, rankRows.map(t => h("div", null, t)), starList.length ? dataTable(
+          [{label:"캐릭터"},{label:"올스타 점수",cls:"num"},{label:"전체 순위",cls:"num"},{label:"서버 순위",cls:"num"},{label:"최고 파스 평균",cls:"num"}],
+          starList.map(x => ({cells:[x.name, fmt1(x.points), fmt(x.rank), fmt(x.server_rank), fmt1(x.best_avg)]}))) : null)
+      : h("div", {class:"empty"}, "와우로그에서 이 공격대의 랭킹이 아직 제공되지 않습니다. 열리면 수집 시 자동으로 채워집니다. 그동안은 '공대 내 지수'로 비교합니다.")));
+
+  // 네임드 진행
+  const rows = DS.encounters.map(e => {
+    const fs = DS.fights.filter(f => f.enc === e.id), ks = fs.filter(f => f.kill), ws = fs.filter(f => !f.kill);
+    const first = ks.length ? WL[ks.map(f => f.week).sort()[0]] : "–";
+    const best = ws.length ? Math.min(...ws.map(f => f.left ?? 100)) : null;
+    return {onclick: () => { state.enc = e.id; state.fight = null; state.tab = "boss"; render(); }, cells:[
+      h("span", {class:"name"}, e.name), ks.length ? icon("good","처치") : icon("warn","진행 중"), first, fmt(ks.length), fmt(fs.length),
+      ks.length ? mmss(Math.min(...ks.map(f => f.dur))) : "–",
+      ks.length ? "–" : h("span", {style:{display:"flex", alignItems:"center", gap:"8px"}}, h("span", {class:"meter", style:{flex:"1"}}, h("i", {style:{width:(100-(best??100))+"%"}})), `남은 체력 ${fmt1(best)}%`)]};
+  });
+  root.append(card("네임드 진행", "행을 누르면 네임드별 화면으로 이동합니다",
+    dataTable([{label:"네임드"},{label:"상태"},{label:"첫 처치"},{label:"처치",cls:"num"},{label:"총 트라이",cls:"num"},{label:"최단 처치",cls:"num"},{label:"최고 진행(미처치)"}], rows)));
+
+  const wp = WEEKS.map(w => ({label:w.label, value:wipes(w.key)}));
+  const dp = WEEKS.map(w => ({label:w.label, value:avg(fW(w.key).filter(f => f.kill).map(f => f.raid_dps))}));
+  root.append(h("div", {class:"grid g2"},
+    chartCard("주차별 전멸 횟수", "네임드 트라이 중 처치하지 못한 횟수", columnChart(wp, "회"), [{label:"주차"},{label:"전멸",cls:"num"}], wp.map(p => [p.label, fmt(p.value)])),
+    chartCard("주차별 공대 DPS", "처치한 전투의 공대 전체 DPS 평균", lineChart(dp, " DPS"), [{label:"주차"},{label:"공대 DPS",cls:"num"}], dp.map(p => [p.label, fmt(p.value)]))));
+  return root;
+}
+
+/* ---------- 화면: 개인 추이 ---------- */
+const METRICS = {idx:"공대 내 지수", parse:"파스 %", active:"활동시간 %", deaths:"사망 수", flags:"표시 항목 수"};
+const METRIC_NOTE = {
+  idx:"같은 전투의 같은 역할(딜러·힐러) 중앙값을 100으로 둔 값. 처치 전투 평균. 탱커는 해당 없음",
+  parse:"와우로그 파스(%)의 처치 전투 평균", active:"전투 시간 중 실제로 기술을 쓴 시간 비율. 처치 전투 평균",
+  deaths:"해당 주 전체 트라이의 사망 수(전멸 트라이는 처음 " + DS.meta.thresholds.wipe_death_cutoff + "명만 집계)", flags:"도핑 누락·저활동·피할 수 있는 피해·이른 사망·물약 미사용으로 표시된 횟수"};
+function viewTrend(){
+  const m = state.metric;
+  const all = DS.players.flatMap(p => WEEKS.map(w => weekStat(p.name, w.key, m))).filter(v => v != null);
+  const lo = Math.min(...all), hi = Math.max(...all);
+  const t = h("table", {class:"heat"});
+  t.append(h("thead", null, h("tr", null, h("th", null, "캐릭터"), WEEKS.map(w => h("th", {class:"c"}, w.label)), h("th", {class:"num"}, "지난주 대비"))));
+  const tb = h("tbody"); let role = null;
+  for (const p of DS.players){
+    if (p.role !== role){ role = p.role; tb.append(h("tr", {class:"grp"}, h("td", {colspan: WEEKS.length+2}, ROLE[role]))); }
+    const vals = WEEKS.map(w => weekStat(p.name, w.key, m));
+    const tr = h("tr", null, nameCell(p));
+    vals.forEach((v,i) => {
+      if (v == null){ tr.append(h("td", {class:"cell", style:{color:"var(--ink2)"}}, "–")); return; }
+      const col = rampColor(hi > lo ? (v-lo)/(hi-lo)*0.999 : 0.5);
+      tr.append(tip(h("td", {class:"cell", style:{background:col, color:inkOn(col)}}, fmt1(v)), [fmt1(v), `${p.name} · ${WEEKS[i].label}`, METRICS[m]]));
+    });
+    const a = vals[vals.length-1], b = vals.length > 1 ? vals[vals.length-2] : null;
+    tr.append(h("td", {class:"num"}, a == null || b == null ? "–" : (a-b > 0 ? "▲ +" : a-b < 0 ? "▼ " : "") + fmt1(a-b)));
+    tb.append(tr);
+  }
+  t.append(tb);
+  const scale = h("div", {class:"scale"}, fmt1(lo), [0.05,0.2,0.35,0.5,0.65,0.8,0.95].map(x => h("i", {style:{background:rampColor(x)}})), fmt1(hi), " · 오른쪽 색일수록 값이 큼" );
+  return h("div", {class:"grid"}, card("인원별 주차 추이 — " + METRICS[m], METRIC_NOTE[m], all.length ? h("div", {class:"scroll"}, t) : h("div", {class:"empty"}, "이 지표는 아직 값이 없습니다."), all.length ? scale : null));
+}
+
+/* ---------- 화면: 네임드별 ---------- */
+function viewBoss(){
+  const root = h("div", {class:"grid"});
+  if (!DS.encounters.length){ root.append(h("div", {class:"card empty"}, "아직 수집된 전투가 없습니다.")); return root; }
+  if (!ENC[state.enc]) state.enc = DS.encounters[0].id;
+  const fs = DS.fights.filter(f => f.enc === state.enc && (state.week === "all" || f.week === state.week)).sort((a,b) => a.start-b.start);
+  if (!fs.length){ root.append(h("div", {class:"card empty"}, "선택한 주차에 이 네임드 트라이가 없습니다.")); return root; }
+  let sel = fs.find(f => f.report+"#"+f.fight === state.fight);
+  if (!sel){ sel = [...fs].reverse().find(f => f.kill) || [...fs].sort((a,b) => (a.left??100)-(b.left??100))[0]; state.fight = sel.report+"#"+sel.fight; }
+
+  // 트라이 띠: 막대 높이 = 깎은 체력
+  const band = 40, L = 40, W = Math.max(320, L + fs.length*band + 12), H = 170, T = 16, B = 26, ih = H-T-B, bw = 24;
+  const svg = s("svg", {viewBox:`0 0 ${W} ${H}`, width:W, height:H, role:"img"});
+  for (const v of [0,50,100]){ const y = T+ih-ih*v/100; svg.append(s("line", {x1:L, x2:W-12, y1:y, y2:y, stroke: v ? "var(--grid)" : "var(--axis)"}), s("text", {x:L-6, y:y+4, "text-anchor":"end"}, v+"%")); }
+  fs.forEach((f,i) => {
+    const x = L + band*i + band/2, done = 100-(f.left??100), bh = Math.max(2, ih*done/100), y = T+ih-bh, r = Math.min(4, bh);
+    const isSel = f === sel;
+    svg.append(s("path", {d:`M${x-bw/2},${T+ih} V${y+r} Q${x-bw/2},${y} ${x-bw/2+r},${y} H${x+bw/2-r} Q${x+bw/2},${y} ${x+bw/2},${y+r} V${T+ih} Z`, fill: isSel ? "var(--series)" : "var(--muted)"}));
+    svg.append(s("text", {x, y:H-8, "text-anchor":"middle", class: isSel ? "val" : null}, f.kill ? "✓" : String(i+1)));
+    const hit = s("rect", {class:"mark", x:x-band/2, y:T, width:band, height:ih+B, fill:"transparent", style:"cursor:pointer"});
+    tip(hit, [f.kill ? "처치" : `남은 체력 ${fmt1(f.left)}%`, `${WL[f.week]} · ${i+1}번째 트라이`, `전투 시간 ${mmss(f.dur)} · 사망 ${f.deaths}`]);
+    const pick = () => { state.fight = f.report+"#"+f.fight; render(); };
+    hit.addEventListener("click", pick); hit.addEventListener("keydown", e => { if (e.key === "Enter") pick(); });
+    svg.append(hit);
+  });
+  root.append(card("트라이 진행", "막대 높이는 깎은 네임드 체력, ✓ 는 처치. 막대를 누르면 아래 표가 그 트라이로 바뀝니다", h("div", {class:"scroll"}, svg)));
+
+  // 선택한 트라이의 인원별 표
+  const rows = pfBy(r => r.report === sel.report && r.fight === sel.fight);
+  const maxD = Math.max(...rows.filter(r => r.role !== "healer").map(r => r.dps), 1), maxH = Math.max(...rows.filter(r => r.role === "healer").map(r => r.hps), 1);
+  const cons = DS.rules.consumables, casts = DS.rules.casts;
+  const head = [{label:"캐릭터"},{label:"DPS / HPS"},{label:"지수",cls:"num"},...(PARSE ? [{label:"파스",cls:"num"}] : []),{label:"활동",cls:"num"},{label:"사망"},
+    ...cons.map(c => ({label:c.label, cls:"c"})), ...casts.map(c => ({label:c.label, cls:"num"})), {label:"피할 수 있는 피해",cls:"num"},{label:"차단",cls:"num"},{label:"해제",cls:"num"},{label:"표시 항목",cls:"wrap"}];
+  const body = []; let role = null;
+  const order = {tank:0, healer:1, dps:2};
+  for (const r of [...rows].sort((a,b) => order[a.role]-order[b.role] || (b.role === "healer" ? b.hps-a.hps : b.dps-a.dps))){
+    if (r.role !== role){ role = r.role; body.push({group: ROLE[role]}); }
+    const v = r.role === "healer" ? r.hps : r.dps, mx = r.role === "healer" ? maxH : maxD;
+    body.push({cells:[nameCell(r),
+      h("span", null, h("i", {class:"bar", style:{width:Math.round(v/mx*56)+"px"}}), fmt(v)),
+      fmt1(r.idx), ...(PARSE ? [r.parse == null ? "–" : fmt(r.parse)] : []), r.active == null ? "–" : fmt(r.active)+"%",
+      r.died ? `${mmss(r.death_t)} · ${r.death_by}` : "",
+      ...cons.map(c => c.key in r.cons ? consCell(r.cons[c.key]) : ""),
+      ...casts.map(c => c.key in r.uses ? (r.uses[c.key] == null ? "미설정" : fmt(r.uses[c.key])) : ""),
+      r.avoid_hits == null ? "미설정" : (r.avoid_hits ? `${r.avoid_hits}회` : "0"), fmt(r.kicks), fmt(r.dispels), h("span", null, flagChips(r.flags))]});
+  }
+  const lab = `${WL[sel.week]} · ${sel.kill ? "처치" : "남은 체력 " + fmt1(sel.left) + "%"} · ${mmss(sel.dur)}`;
+  root.append(card("인원별 기록 — " + lab, null, h("p", {class:"note"}, "기준: 같은 역할 중앙값 = 지수 100. ", h("a", {href: sel.url, target:"_blank", rel:"noopener"}, "와우로그에서 이 전투 보기")), dataTable(head, body)));
+
+  // 사망 원인, 차단
+  const keys = new Set(fs.map(f => f.report+"#"+f.fight));
+  const dc = {}; for (const d of DS.deaths) if (d.counted && keys.has(d.report+"#"+d.fight)) dc[d.ability] = (dc[d.ability]||0)+1;
+  const dItems = Object.entries(dc).map(([label,value]) => ({label,value})).sort((a,b) => b.value-a.value).slice(0,8);
+  const kc = {}; for (const k of DS.kicks) if (keys.has(k.report+"#"+k.fight)){ const o = kc[k.label] ||= {missed:0, cut:0}; o.missed += k.missed; o.cut += k.cut; }
+  const anyKickRule = DS.rules.must_interrupt.some(r => r.configured);
+  root.append(h("div", {class:"grid g2"},
+    card("사망 원인 순위", "표시 중인 트라이 전체 기준, 개인 사망으로 집계된 것만", dItems.length ? rankedBars(dItems, "회") : h("div", {class:"empty"}, "사망 기록이 없습니다.")),
+    card("차단 대상 주문", "시전을 허용한 횟수가 '놓침'. 누가 끊었어야 했는지는 로그로 판정할 수 없어 공대 단위로 집계",
+      !anyKickRule ? h("div", {class:"empty"}, "차단 대상 주문이 아직 설정되지 않았습니다 (rules.yaml).")
+      : Object.keys(kc).length ? dataTable([{label:"주문"},{label:"끊음",cls:"num"},{label:"놓침",cls:"num"}], Object.entries(kc).map(([l,o]) => ({cells:[l, fmt(o.cut), fmt(o.missed)]})))
+      : h("div", {class:"empty"}, "해당 주문 시전이 없었습니다."))));
+  return root;
+}
+
+/* ---------- 화면: 인원별 ---------- */
+function viewPlayer(){
+  const root = h("div", {class:"grid"});
+  if (!DS.players.length){ root.append(h("div", {class:"card empty"}, "아직 수집된 전투가 없습니다.")); return root; }
+  const p = DS.players.find(x => x.name === state.player) || DS.players[0]; state.player = p.name;
+  const wk = LATEST, rows = pfBy(r => r.name === p.name), rw = rows.filter(r => r.week === wk);
+  const main = p.role === "tank" ? "active" : "idx";
+  const c = consRate(rw);
+  root.append(h("div", {class:"grid tiles"},
+    tile(`${WL[wk]} ${p.role === "tank" ? "활동시간" : "공대 내 지수"}`, fmt1(weekStat(p.name, wk, main)) + (p.role === "tank" ? "%" : ""), `${ROLE[p.role]} · ${[p.cls, p.spec].filter(Boolean).join(" · ")}`),
+    p.role === "tank" ? null : tile("활동시간 (처치)", weekStat(p.name, wk, "active") == null ? "–" : fmt1(weekStat(p.name, wk, "active")) + "%"),
+    tile("사망", fmt(rw.filter(r => r.died).length), `참여 트라이 ${rw.length}회 중`),
+    tile("도핑 준수율", c == null ? "미설정" : fmt1(c) + "%"),
+    tile("표시 항목", fmt(sum(rw.map(r => r.flags.length))) + "건")));
+  const pts = WEEKS.map(w => ({label:w.label, value:weekStat(p.name, w.key, main)}));
+  const fl = {}; for (const r of rows) for (const f of r.flags) fl[f] = (fl[f]||0)+1;
+  const fItems = Object.entries(fl).map(([label,value]) => ({label,value})).sort((a,b) => b.value-a.value);
+  root.append(h("div", {class:"grid g2"},
+    chartCard(p.role === "tank" ? "주차별 활동시간 %" : "주차별 공대 내 지수", p.role === "tank" ? "처치 전투 평균" : "같은 역할 중앙값 = 100, 처치 전투 평균",
+      lineChart(pts, p.role === "tank" ? "%" : "", p.role === "tank" ? {max:100} : {zero:false, ref:100, refLabel:"중앙값"}), [{label:"주차"},{label:"값",cls:"num"}], pts.map(x => [x.label, fmt1(x.value)])),
+    card("표시 항목 누적", "전체 기간", fItems.length ? rankedBars(fItems, "회") : h("div", {class:"empty"}, "표시된 항목이 없습니다."))));
+  const head = [{label:"네임드"},{label:"처치",cls:"num"},{label:"트라이",cls:"num"},{label: p.role === "healer" ? "HPS (처치)" : "DPS (처치)",cls:"num"},{label:"지수",cls:"num"},...(PARSE ? [{label:"파스",cls:"num"}] : []),{label:"활동",cls:"num"},{label:"사망",cls:"num"},{label:"표시 항목"}];
+  const body = DS.encounters.map(e => {
+    const r = rw.filter(x => x.enc === e.id), k = r.filter(x => x.kill);
+    if (!r.length) return null;
+    const fc = {}; for (const x of r) for (const f of x.flags) fc[f] = (fc[f]||0)+1;
+    return {onclick: () => { state.enc = e.id; state.fight = null; state.tab = "boss"; render(); }, cells:[h("span", {class:"name"}, e.name), fmt(k.length), fmt(r.length),
+      fmt(avg(k.map(x => p.role === "healer" ? x.hps : x.dps))), fmt1(avg(k.map(x => x.idx))), ...(PARSE ? [fmt1(avg(k.map(x => x.parse)))] : []),
+      avg(k.map(x => x.active)) == null ? "–" : fmt(avg(k.map(x => x.active))) + "%", fmt(r.filter(x => x.died).length),
+      h("span", null, Object.entries(fc).map(([f,n]) => h("span", {class:"chip"}, `! ${f} ${n}`)))]};
+  }).filter(Boolean);
+  root.append(card(`${WL[wk]} 네임드별 기록`, "행을 누르면 네임드별 화면으로 이동합니다", body.length ? dataTable(head, body) : h("div", {class:"empty"}, "이번 주 참여 기록이 없습니다.")));
+  return root;
+}
+
+/* ---------- 화면: 준비도·실수 ---------- */
+function viewCheck(){
+  const wk = state.week, inW = r => wk === "all" || r.week === wk;
+  const cons = DS.rules.consumables, casts = DS.rules.casts.filter(c => c.required), th = DS.meta.thresholds;
+  const head = [{label:"캐릭터"},{label:"트라이",cls:"num"}, ...cons.map(c => ({label:c.label, cls:"c"})), ...casts.map(c => ({label:c.label+" 사용", cls:"c"})),
+    {label:"피할 수 있는 피해",cls:"num"},{label:"사망",cls:"num"},{label:"이른 사망",cls:"num"},{label:"저활동",cls:"num"},{label:"차단",cls:"num"},{label:"해제",cls:"num"}];
+  const body = []; let role = null;
+  const frac = (ok, all) => all == null ? icon("na") : !all ? "" : icon(ok === all ? "good" : ok/all >= 0.8 ? "warn" : "bad", `${ok}/${all}`);
+  for (const p of DS.players){
+    const rows = pfBy(r => r.name === p.name && inW(r) && judged(r));
+    if (!rows.length) continue;
+    if (p.role !== role){ role = p.role; body.push({group: ROLE[role]}); }
+    const cc = c => { const v = rows.map(r => r.cons[c.key]).filter(x => x !== undefined); if (!v.length) return ""; if (v.every(x => x === null)) return icon("na"); const k = v.filter(x => x !== null); return frac(k.filter(Boolean).length, k.length); };
+    const uc = c => { const v = rows.map(r => r.uses[c.key]).filter(x => x !== undefined); if (!v.length) return ""; if (v.every(x => x === null)) return icon("na"); return frac(v.filter(x => x > 0).length, v.length); };
+    const av = rows[0].avoid_hits == null ? "미설정" : fmt(sum(rows.map(r => r.avoid_hits)));
+    const cnt = f => rows.filter(r => r.flags.includes(f)).length;
+    body.push({cells:[nameCell(p), fmt(rows.length), ...cons.map(cc), ...casts.map(uc), av, fmt(rows.filter(r => r.died).length), fmt(cnt("이른 사망")), fmt(cnt("저활동")), fmt(sum(rows.map(r => r.kicks))), fmt(sum(rows.map(r => r.dispels)))]});
+  }
+  const note = `전투 ${th.min_fight_seconds}초 이상 트라이만 집계. ✓ 전부 충족 · ! 80% 이상 · ✗ 80% 미만 · – 규칙 미설정. 저활동 기준: 딜러 ${th.active_pct_min.dps}% · 힐러 ${th.active_pct_min.healer}% · 탱커 ${th.active_pct_min.tank}% 미만. 이른 사망: 전투 앞 ${th.early_death_pct}% 안에 사망`;
+  return h("div", {class:"grid"}, card("준비도와 실수 — " + (wk === "all" ? "전체 기간" : WL[wk]), note, body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
+}
+
+/* ---------- 틀 ---------- */
+const TABS = [["raid","공대 현황",viewRaid],["trend","개인 추이",viewTrend],["boss","네임드별",viewBoss],["player","인원별",viewPlayer],["check","준비도·실수",viewCheck]];
+function sel(label, value, options, onchange){
+  const el = h("select", {onchange: e => onchange(e.target.value)}, options.map(([v,t,dis]) => h("option", {value:v, selected: String(v) === String(value), disabled: dis}, t)));
+  return h("label", null, label, el);
+}
+function render(){
+  const tabs = document.getElementById("tabs"); tabs.replaceChildren(...TABS.map(([k,t]) => h("button", {role:"tab", "aria-selected": String(state.tab === k), onclick: () => { state.tab = k; render(); }}, t)));
+  const f = document.getElementById("filters"); f.replaceChildren();
+  const weekOpts = [...[...WEEKS].reverse().map(w => [w.key, w.label]), ["all","전체 기간"]];
+  if (state.tab === "boss" || state.tab === "check") f.append(sel("주차", state.week, weekOpts, v => { state.week = v; state.fight = null; render(); }));
+  if (state.tab === "boss") f.append(sel("네임드", state.enc, DS.encounters.map(e => [e.id, e.name]), v => { state.enc = +v; state.fight = null; render(); }));
+  if (state.tab === "player") f.append(sel("캐릭터", state.player, DS.players.map(p => [p.name, `${p.name} (${ROLE[p.role]})`]), v => { state.player = v; render(); }));
+  if (state.tab === "trend") f.append(sel("지표", state.metric, Object.entries(METRICS).map(([k,t]) => [k, t + (k === "parse" && !DS.meta.parses ? " (랭킹 미제공)" : ""), k === "parse" && !DS.meta.parses]), v => { state.metric = v; render(); }));
+  document.getElementById("view").replaceChildren(TABS.find(t => t[0] === state.tab)[2]());
+}
+document.getElementById("title").textContent = DS.meta.guild + " 공대 대시보드";
+document.title = DS.meta.guild + " 공대 대시보드";
+document.getElementById("subtitle").replaceChildren(`${DS.meta.faction} · ${DS.meta.region} ${DS.meta.server.toUpperCase()} · 갱신 ${DS.meta.generated_at} · `, h("a", {href: DS.meta.guild_url, target:"_blank", rel:"noopener"}, "와우로그 길드 페이지"));
+document.getElementById("demo").hidden = !DS.meta.demo;
+document.getElementById("foot").replaceChildren("자료: Warcraft Logs 공개 로그. 판정 기준과 주문 목록은 운영진이 rules.yaml 과 config.yaml 로 관리합니다. 원본 표(CSV): ",
+  ...[["weekly","주차 요약"],["fights","전투"],["player_fights","인원별 전투"],["deaths","사망"]].flatMap(([f,t],i) => [i ? " · " : "", h("a", {href:`data/${f}.csv`}, t)]));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+render();
+</script>
+</body>
+</html>

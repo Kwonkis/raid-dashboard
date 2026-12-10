@@ -1,0 +1,114 @@
+"""설정(config.yaml), 규칙(rules.yaml), 비밀값(.env) 읽기."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+RAW_DIR = DATA_DIR / "raw"
+OUT_DIR = ROOT / "out"
+
+DEFAULTS = {
+    "guild": {"id": 0, "name": "", "faction": "", "region": "kr", "server_slug": "pvp"},
+    "wcl": {"host": "forever.warcraftlogs.com", "site_host": "ko.forever.warcraftlogs.com"},
+    "collect": {"since": "2026-12-01", "zones": [], "fights_per_request": 5},
+    "week": {"start_weekday": "thu", "start_hour": 8, "utc_offset_hours": 9},
+    "thresholds": {
+        "active_pct_min": {"dps": 85, "healer": 60, "tank": 70},
+        "early_death_pct": 50,
+        "wipe_death_cutoff": 3,
+        "avoid_hits_max": 2,
+        "min_fight_seconds": 60,
+    },
+    "roster_overrides": {},
+    "outputs": {"site_dir": "site", "site_url": ""},
+    "sheets": {"enabled": False, "spreadsheet_id": "", "notes_tab": "운영진메모"},
+    "publish": {"enabled": False, "repo_dir": "", "branch": "main", "subdir": ""},
+    "discord": {"enabled": True, "quiet_minutes": 45},
+}
+
+
+
+def use_demo() -> None:
+    """데모(가짜 데이터) 모드: 실제 데이터와 섞이지 않게 폴더를 따로 쓴다."""
+    global DATA_DIR, RAW_DIR, OUT_DIR
+    DATA_DIR = ROOT / "data_demo"
+    RAW_DIR = DATA_DIR / "raw"
+    OUT_DIR = ROOT / "out_demo"
+
+
+RULE_GROUPS = ("consumables", "casts", "avoidable", "must_interrupt")
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        elif v is not None:
+            out[k] = v
+    return out
+
+
+def load_env(path: Path | None = None) -> None:
+    """.env 파일의 KEY=VALUE 줄을 환경변수로 올린다(이미 있는 값은 건드리지 않음)."""
+    path = path or ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def load_config(path: Path | None = None) -> dict:
+    path = path or ROOT / "config.yaml"
+    if not path.exists():
+        raise SystemExit(
+            "config.yaml 이 없습니다. config.example.yaml 을 config.yaml 로 복사한 뒤 값을 확인하세요."
+        )
+    user = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return _merge(DEFAULTS, user)
+
+
+def load_rules(path: Path | None = None) -> dict:
+    path = path or ROOT / "rules.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return normalize_rules(raw)
+
+
+def normalize_rules(raw: dict | None) -> dict:
+    rules = {}
+    for group in RULE_GROUPS:
+        items = []
+        for r in (raw or {}).get(group) or []:
+            ids = [int(x) for x in (r.get("spell_ids") or [])]
+            items.append({
+                "key": str(r.get("key")),
+                "label": str(r.get("label") or r.get("key")),
+                "spell_ids": ids,
+                "roles": r.get("roles") or ["tank", "healer", "dps"],
+                "encounter_id": int(r.get("encounter_id") or 0),
+                "category": r.get("category") or "",
+                "required": bool(r.get("required", group == "consumables")),
+                "configured": bool(ids),
+            })
+        rules[group] = items
+    return rules
+
+
+def rule_ids(rules: dict, group: str) -> list[int]:
+    return sorted({i for r in rules.get(group, []) for i in r["spell_ids"]})
+
+
+def rules_hash(rules: dict) -> str:
+    """수집에 영향을 주는 주문 ID 묶음의 지문. 바뀌면 이벤트를 다시 받아야 한다."""
+    key = {g: rule_ids(rules, g) for g in ("casts", "avoidable", "must_interrupt")}
+    return hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:12]

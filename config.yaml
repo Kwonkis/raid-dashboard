@@ -1,0 +1,46 @@
+# 대시보드 설정. 비밀값(API 키 등)은 여기에 적지 않습니다 → GitHub 저장소의 Secrets.
+guild:
+  id: 836455
+  name: 슬기로운 포에버 생활
+  faction: 얼라이언스
+  region: kr          # 랭킹(올스타) 조회용. 첫 실행 때 `check` 명령으로 검증
+  server_slug: pvp    # normal / pvp / roleplay / roleplay-pvp
+
+wcl:
+  host: forever.warcraftlogs.com        # API 호스트 (www 아님)
+  site_host: ko.forever.warcraftlogs.com # 대시보드에서 로그로 연결할 때 쓰는 주소
+
+collect:
+  since: "2026-12-01"   # 이 날짜 이후 리포트만 수집
+  zones: []             # 비우면 전부. 공격대만 보려면 `check` 결과의 존 ID를 적기. 예: [3005, 3006]
+  fights_per_request: 5 # 한 번의 API 요청에 묶는 전투 수 (포인트 한도에 걸리면 줄이기)
+
+week:
+  start_weekday: thu    # 주간 초기화 요일 (mon..sun)
+  start_hour: 8
+  utc_offset_hours: 9   # KST
+
+thresholds:
+  active_pct_min: {dps: 85, healer: 60, tank: 70}  # 이보다 낮으면 '저활동'
+  early_death_pct: 50    # 전투 시간의 앞 N% 안에 죽으면 '이른 사망'
+  wipe_death_cutoff: 3   # 전멸 트라이에서는 처음 N명의 사망만 개인 사망으로 집계
+  avoid_hits_max: 2      # 피할 수 있는 피해를 이 횟수보다 많이 맞으면 표시
+  min_fight_seconds: 60  # 이보다 짧은 트라이는 개인 지표 판정에서 제외
+
+# 역할 자동 판정이 틀릴 때 직접 지정 (tank / healer / dps)
+roster_overrides: {}
+#  홍길동: tank
+
+outputs:
+  site_dir: site
+  site_url: ""          # 비워 두면 GitHub Pages 주소(https://<아이디>.github.io/<저장소>/)를 자동으로 씀
+
+# 구글 시트에 직접 기록(선택). 기본은 꺼 둠 — README 의 'IMPORTDATA 방식'이 더 간단합니다.
+sheets:
+  enabled: false
+  spreadsheet_id: ""    # 구글 시트 주소의 /d/ 와 /edit 사이 문자열
+  notes_tab: 운영진메모   # 스크립트가 절대 덮어쓰지 않는 탭
+
+discord:
+  enabled: true         # 저장소 Secrets 에 DISCORD_WEBHOOK_URL 이 있을 때만 실제로 게시
+  quiet_minutes: 45     # 마지막 로그 업로드 후 이만큼 조용하면 '레이드 종료'로 보고 1회 게시
