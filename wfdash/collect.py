@@ -9,8 +9,8 @@ import time
 from datetime import datetime, timezone
 
 from . import config as C
-from .config import rule_ids, rules_hash, scout_encounters
-from .wcl import WCL, WCLError
+from .config import group_sigs, raw_sigs, rule_ids, rules_hash, scout_encounters
+from .wcl import WCL, WCLError, WCLPointsError
 
 Q_GUILD = """
 query($id:Int){ guildData{ guild(id:$id){
@@ -175,47 +175,49 @@ def _id_filter(ids: list[int], extra: str = "") -> str:
     return f"ability.id in ({','.join(str(i) for i in ids)})" + (f" and {extra}" if extra else "")
 
 
-def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: dict) -> dict:
-    ev = {}
-    # 전투 시작 시점의 버프(도핑) — 규칙이 비어 있어도 받아 둔다. 주문 ID 사전 만들 때 쓴다.
-    ev["combatant"] = wcl.events(code, fight_ids, end, "CombatantInfo")
-    ev["interrupts"] = wcl.events(code, fight_ids, end, "Interrupts")
-    ev["dispels"] = wcl.events(code, fight_ids, end, "Dispels")
-    # 물약·룬은 시전 기록으로도 남으므로(실제 로그에서 확인) 모든 규칙의 시전 기록을 기본으로 받는다.
+def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: dict,
+                 only: set | None = None) -> dict:
+    """규칙에 필요한 이벤트. only 를 주면 그 항목만 받는다(규칙이 바뀐 항목만 다시 받을 때)."""
+    ev_ = lambda dtype, ids, extra="", **kw: wcl.events(code, fight_ids, end, dtype,
+                                                        filter_expr=_id_filter(ids, extra), **kw)
     cast_ids = rule_ids(rules, "casts")
-    ev["casts"] = wcl.events(code, fight_ids, end, "Casts", filter_expr=_id_filter(cast_ids, 'type = "cast"')) if cast_ids else []
-    # 보조 경로: 버프가 걸린 기록(분노·돌방패·주문 작렬 등), 자원(마나) 획득 기록(룬·마나 물약).
-    # 시전 기록과 비교해 큰 쪽을 사용 횟수로 쓴다. 보조 조회가 실패해도 시전 기록으로 판정한다.
-    for key, dtype, ids, extra in (
-            ("buff_uses", "Buffs", rule_ids(rules, "casts", "buff"), '(type = "applybuff" or type = "refreshbuff")'),
-            ("resources", "Resources", rule_ids(rules, "casts", "resource"), "")):
-        if not ids:
-            ev[key] = []
-            continue
-        try:
-            ev[key] = wcl.events(code, fight_ids, end, dtype, filter_expr=_id_filter(ids, extra))
-        except WCLError as e:
-            print(f"::warning::{code} {dtype} 기록 조회 실패 — 해당 물약 사용은 '미확인'으로 표시됩니다: {e}")
-            ev[key] = None
-    # 기믹 수행 판정용: 디버프가 걸리고 풀린 기록, 그 디버프가 터질 때의 피해 기록(위치 포함)
     mech = rules.get("mechanics") or []
     deb_ids = sorted({i for m in mech for i in m["debuff_ids"]})
     dmg_ids = sorted({i for m in mech for i in m["damage_ids"]})
-    for key, dtype, ids, res in (("mech_debuffs", "Debuffs", deb_ids, False),
-                                 ("mech_damage", "DamageTaken", dmg_ids, True)):
-        if not ids:
-            ev[key] = []
+    avoid_ids, kick_ids = rule_ids(rules, "avoidable"), rule_ids(rules, "must_interrupt")
+    buff_ids, res_ids = rule_ids(rules, "casts", "buff"), rule_ids(rules, "casts", "resource")
+    # (항목, 받는 방법, 실패해도 넘어갈지, 실패 시 안내)
+    plan = [
+        # 전투 시작 시점의 버프(도핑) — 규칙이 비어 있어도 받아 둔다. 주문 ID 사전 만들 때 쓴다.
+        ("combatant", lambda: wcl.events(code, fight_ids, end, "CombatantInfo"), None),
+        ("interrupts", lambda: wcl.events(code, fight_ids, end, "Interrupts"), None),
+        ("dispels", lambda: wcl.events(code, fight_ids, end, "Dispels"), None),
+        # 물약·룬은 시전 기록으로도 남으므로(실제 로그에서 확인) 모든 규칙의 시전 기록을 기본으로 받는다.
+        ("casts", lambda: ev_("Casts", cast_ids, 'type = "cast"') if cast_ids else [], None),
+        # 보조 경로: 버프가 걸린 기록(분노·돌방패·주문 작렬 등), 자원(마나) 획득 기록(룬·마나 물약).
+        ("buff_uses", lambda: ev_("Buffs", buff_ids, '(type = "applybuff" or type = "refreshbuff")') if buff_ids else [],
+         "해당 물약 사용은 '미확인'으로 표시됩니다"),
+        ("resources", lambda: ev_("Resources", res_ids) if res_ids else [], "해당 물약 사용은 '미확인'으로 표시됩니다"),
+        # 기믹 수행 판정용: 디버프가 걸리고 풀린 기록, 그 디버프가 터질 때의 피해 기록(위치 포함)
+        ("mech_debuffs", lambda: ev_("Debuffs", deb_ids) if deb_ids else [], "해당 기믹은 '미확인'으로 표시됩니다"),
+        ("mech_damage", lambda: ev_("DamageTaken", dmg_ids, resources=True) if dmg_ids else [],
+         "해당 기믹은 '미확인'으로 표시됩니다"),
+        ("avoid", lambda: ev_("DamageTaken", avoid_ids) if avoid_ids else [], None),
+        ("enemy_casts", lambda: ev_("Casts", kick_ids, 'type = "cast"', hostility="Enemies") if kick_ids else [], None),
+    ]
+    ev = {}
+    for key, fetch, soft in plan:
+        if only is not None and key not in only:
             continue
         try:
-            ev[key] = wcl.events(code, fight_ids, end, dtype, filter_expr=_id_filter(ids), resources=res)
+            ev[key] = fetch()
+        except WCLPointsError:
+            raise
         except WCLError as e:
-            print(f"::warning::{code} 기믹 {dtype} 기록 조회 실패 — 해당 기믹은 '미확인'으로 표시됩니다: {e}")
+            if soft is None:
+                raise
+            print(f"::warning::{code} {key} 기록 조회 실패 — {soft}: {e}")
             ev[key] = None
-    avoid_ids = rule_ids(rules, "avoidable")
-    ev["avoid"] = wcl.events(code, fight_ids, end, "DamageTaken", filter_expr=_id_filter(avoid_ids)) if avoid_ids else []
-    kick_ids = rule_ids(rules, "must_interrupt")
-    ev["enemy_casts"] = wcl.events(code, fight_ids, end, "Casts", hostility="Enemies",
-                                   filter_expr=_id_filter(kick_ids, 'type = "cast"')) if kick_ids else []
     return ev
 
 
@@ -249,6 +251,8 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
                                  ("casts", "Casts", 'type = "cast"', True)):
         try:
             out[key] = wcl.events(code, ids, end, dtype, filter_expr=flt, resources=res)
+        except WCLPointsError:
+            raise
         except WCLError as e:
             print(f"::warning::{code} 자료 수집({dtype}) 실패: {e}")
             out[key] = None
@@ -259,59 +263,105 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
         out["names"] = {str(a["gameID"]): a.get("name")
                         for a in (data["reportData"]["report"]["masterData"].get("abilities") or [])
                         if a.get("gameID") in seen}
+    except WCLPointsError:
+        raise
     except (WCLError, KeyError, TypeError) as e:
         print(f"::warning::{code} 자료 수집(기술 이름) 실패: {e}")
         out["names"] = {}
     return out
 
 
+EVENT_GROUPS = ("combatant", "interrupts", "dispels", "casts", "buff_uses", "resources",
+                "mech_debuffs", "mech_damage", "avoid", "enemy_casts")
+
+
+def stale_groups(cached: dict | None, rules: dict) -> set:
+    """받아 둔 리포트에서 다시 받아야 하는 항목: 규칙이 바뀐 항목, 지난번에 조회가 실패한 항목."""
+    want = group_sigs(rules)
+    if not cached:
+        return set(want)
+    have, ev = raw_sigs(cached, rules), cached.get("events") or {}
+    out = {k for k in EVENT_GROUPS if have.get(k) != want[k] or ev.get(k) is None}
+    sc = cached.get("scout")
+    if have.get("scout") != want["scout"] or (want["scout"] and (sc is None or any(v is None for v in sc.values()))):
+        out.add("scout")
+    return out
+
+
 def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | None = None) -> dict:
+    """리포트 한 개를 받는다. 전투 구성이 그대로면 받아 둔 것을 재사용하고 바뀐 항목만 다시 받는다."""
     data, _ = wcl.query(Q_REPORT, {"code": code})
     base = (data.get("reportData") or {}).get("report")
     if not base:
         raise WCLError(f"리포트 {code} 를 읽을 수 없습니다(비공개이거나 삭제됨).")
     fights = base.get("fights") or []
     fight_ids = [f["id"] for f in fights]
-    raw = {"code": code, "base": base, "fetched_at": time.time(), "rules_hash": rules_hash(rules)}
+    raw = {"code": code, "base": base, "fetched_at": time.time(), "rules_hash": rules_hash(rules),
+           "sigs": group_sigs(rules)}
     if not fight_ids:
         raw.update({"fights": {}, "events": {}, "rankings": {"available": False}})
         return raw
     end = max(f["endTime"] for f in fights)
-    same_fights = cached and [f["id"] for f in (cached["base"].get("fights") or [])] == fight_ids
-    raw["fights"] = cached["fights"] if same_fights else _fight_tables(
+    same = bool(cached) and [f["id"] for f in (cached["base"].get("fights") or [])] == fight_ids \
+        and cached["base"].get("endTime") == base.get("endTime")
+    need = stale_groups(cached if same else None, rules)
+    raw["fights"] = cached["fights"] if same else _fight_tables(
         wcl, code, fight_ids, int(cfg["collect"]["fights_per_request"]))
-    raw["events"] = _slim_events(_rule_events(wcl, code, fight_ids, end, rules))
-    raw["rankings"] = _rankings(wcl, code, [f["id"] for f in fights if f.get("kill")])
+    events = dict(cached.get("events") or {}) if same else {}
+    todo = need & set(EVENT_GROUPS)
+    if todo:
+        if same:
+            print(f"    바뀐 항목만 다시 받음: {', '.join(sorted(todo))}")
+        events.update(_slim_events(_rule_events(wcl, code, fight_ids, end, rules, todo)))
+    raw["events"] = events
+    if same and (cached.get("rankings") or {}).get("available"):
+        raw["rankings"] = cached["rankings"]
+    else:
+        raw["rankings"] = _rankings(wcl, code, [f["id"] for f in fights if f.get("kill")])
     scout = scout_encounters(rules)
     if scout:
-        raw["scout"] = _scout(wcl, code, fights, scout)
+        raw["scout"] = _scout(wcl, code, fights, scout) if "scout" in need else cached.get("scout") or {}
     return raw
 
 
 def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
-    """새 리포트, 내용이 늘어난 리포트(업로드 중), 규칙이 바뀐 리포트만 받는다."""
+    """새 리포트, 내용이 늘어난 리포트(업로드 중), 규칙이 바뀐 항목만 받는다.
+
+    와우로그 시간당 사용량이 떨어지면 오류로 끝내지 않고, 받은 데까지 저장한 뒤 다음 실행에서 이어 받는다."""
     wcl = WCL(cfg["wcl"]["host"])
     C.RAW_DIR.mkdir(parents=True, exist_ok=True)
-    reports = list_reports(wcl, cfg)
-    print(f"길드 리포트 {len(reports)}개 확인")
-    h = rules_hash(rules)
-    done = []
-    for r in reports:
-        path = C.RAW_DIR / f"{r['code']}.json"
-        cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-        failed = cached and any(v is None for v in (cached.get("events") or {}).values())
-        if cached and not refresh and not failed and cached.get("rules_hash") == h \
-                and cached["base"].get("endTime") == r["endTime"]:
-            continue                  # (조회에 실패한 항목이 있던 리포트는 다음 실행 때 다시 받는다)
-        day = datetime.fromtimestamp(r["startTime"] / 1000).strftime("%m/%d")
-        print(f"  수집: {day} {r['code']} {r.get('title')}")
-        raw = fetch_report(wcl, cfg, rules, r["code"], None if refresh else cached)
-        path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
-        done.append(r["code"])
-    rl = wcl.rate_limit()
-    print(f"완료: {len(done)}개 갱신 / 이번 시간 사용 포인트 {rl.get('pointsSpentThisHour')}/{rl.get('limitPerHour')}")
-    if done:            # 순위·올스타는 새로 받은 리포트가 있을 때만 다시 조회
-        _extras(wcl, cfg)
+    done, fresh_data, short = [], False, False
+    try:
+        rl = wcl.rate_limit()
+        print(f"시작 시점 사용 포인트 {rl.get('pointsSpentThisHour')}/{rl.get('limitPerHour')} "
+              f"(초기화까지 {round((rl.get('pointsResetIn') or 0) / 60)}분)")
+        reports = list_reports(wcl, cfg)
+        print(f"길드 리포트 {len(reports)}개 확인")
+        for r in reports[::-1]:                     # 최근 리포트부터 (사용량이 모자랄 때 최신 것이 먼저 반영되도록)
+            path = C.RAW_DIR / f"{r['code']}.json"
+            cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            grown = not cached or cached["base"].get("endTime") != r["endTime"]
+            if not refresh and not grown and not stale_groups(cached, rules):
+                if "sigs" not in cached:            # 예전 파일에 항목별 지문만 붙여 둔다(다시 받지 않음)
+                    cached["sigs"] = raw_sigs(cached, rules)
+                    path.write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+                continue
+            day = datetime.fromtimestamp(r["startTime"] / 1000).strftime("%m/%d")
+            print(f"  수집: {day} {r['code']} {r.get('title')}")
+            raw = fetch_report(wcl, cfg, rules, r["code"], None if refresh else cached)
+            path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+            done.append(r["code"])
+            fresh_data = fresh_data or grown or refresh
+        rk = C.DATA_DIR / "rankings.json"
+        pending = rk.exists() and json.loads(rk.read_text(encoding="utf-8")).get("pending")
+        if fresh_data or pending:   # 순위·올스타는 새 전투가 들어왔을 때만 다시 조회 (규칙만 바뀐 경우는 건너뜀)
+            _extras(wcl, cfg)
+    except WCLPointsError as e:
+        short = True
+        print(f"::warning::{e} — 받은 데까지 저장하고, 나머지는 사용량이 풀린 뒤 다음 실행에서 이어 받습니다.")
+    if not short:
+        rl = wcl.rate_limit()
+        print(f"완료: {len(done)}개 갱신 / 이번 시간 사용 포인트 {rl.get('pointsSpentThisHour')}/{rl.get('limitPerHour')}")
     return done
 
 
@@ -351,7 +401,14 @@ def _extras(wcl: WCL, cfg: dict) -> None:
             if errs:
                 out["errors"].append(str(errs[0].get("message")))
     out["errors"] = sorted(set(out["errors"]))[:5]
-    (C.DATA_DIR / "rankings.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    path = C.DATA_DIR / "rankings.json"
+    if any("points remaining" in e.lower() for e in out["errors"]):
+        # 사용량이 떨어져 일부만 받았다 → 기존 순위를 지우지 않고 '다시 받을 것' 표시만 남긴다
+        old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else out
+        old["pending"] = True
+        path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+        raise WCLPointsError("순위·올스타 조회 중 시간당 사용량 소진")
+    path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
 
 
 def spells(cfg: dict, code: str) -> None:

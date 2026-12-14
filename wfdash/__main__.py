@@ -97,7 +97,13 @@ def main(argv: list[str]) -> None:
         notify.post(ds, cfg)
         notify.mark_notified(fresh + stale)
     elif cmd == "run":
-        new = col.collect(cfg, rules, refresh="--refresh" in args)
+        if os.environ.get("GITHUB_EVENT_NAME") == "push" and "--refresh" not in args:
+            # 파일을 올려서 시작된 실행: 와우로그는 조회하지 않고(사용량 0) 받아 둔 기록으로 화면만 다시 만든다.
+            print("파일 업로드로 시작된 실행 — 수집은 건너뛰고 화면만 다시 만듭니다. "
+                  "새 규칙에 필요한 기록은 다음 정시 실행(매시 7분·37분)이나 'Run workflow'에서 받습니다.")
+            new = []
+        else:
+            new = col.collect(cfg, rules, refresh="--refresh" in args)
         ds = build()
         if cfg["sheets"]["enabled"]:
             from . import sheets

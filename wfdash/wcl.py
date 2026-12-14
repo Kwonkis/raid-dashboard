@@ -17,6 +17,10 @@ class WCLError(RuntimeError):
     pass
 
 
+class WCLPointsError(WCLError):
+    """시간당 사용량(포인트) 소진. 1시간 안에 저절로 풀린다."""
+
+
 class WCL:
     def __init__(self, host: str, client_id: str | None = None, client_secret: str | None = None):
         self.host = host
@@ -102,6 +106,8 @@ class WCL:
             errors = body.get("errors") or []
             if errors and not tolerate:
                 msgs = "; ".join(str(e.get("message")) for e in errors[:3])
+                if "points remaining" in msgs.lower():
+                    raise WCLPointsError(f"와우로그 시간당 사용량을 모두 썼습니다: {msgs}")
                 raise WCLError(f"GraphQL 오류: {msgs}")
             return body.get("data") or {}, errors
         raise WCLError("API 요청이 반복해서 실패했습니다. 잠시 후 다시 시도하세요.")

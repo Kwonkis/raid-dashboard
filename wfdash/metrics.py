@@ -227,12 +227,12 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             res_cnt[k] = res_cnt.get(k, 0) + 1
         use_cnt = {"cast": cast_cnt, "buff": buff_cnt, "resource": res_cnt}
         # 이 리포트를 받은 뒤 규칙(주문 ID)이 바뀌었거나 조회에 실패했으면 '0회'가 아니라 '미확인'으로 둔다
-        fresh = raw.get("rules_hash") in (C.rules_hash(rules), "demo")
-        have_src = {"cast": fresh and ev.get("casts") is not None,
-                    "buff": fresh and ev.get("buff_uses") is not None,
-                    "resource": fresh and ev.get("resources") is not None}
+        # 항목별로 '지금 규칙으로 받은 기록인지' 확인한다(규칙을 바꾼 직후 아직 다시 받지 않은 항목은 미확인)
+        sig, cur = C.raw_sigs(raw, rules), C.group_sigs(rules)
+        ok = lambda k: sig.get(k) == cur[k] and ev.get(k) is not None
+        have_src = {"cast": ok("casts"), "buff": ok("buff_uses"), "resource": ok("resources")}
         # 기믹 기록(전투별). 받은 적이 없거나 조회에 실패했으면 판정하지 않는다
-        have_mech = fresh and ev.get("mech_debuffs") is not None and ev.get("mech_damage") is not None
+        have_mech = ok("mech_debuffs") and ok("mech_damage")
         mech_deb: dict = {}
         mech_dmg: dict = {}
         for src_key, bucket in (("mech_debuffs", mech_deb), ("mech_damage", mech_dmg)):

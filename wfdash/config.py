@@ -136,12 +136,44 @@ def scout_encounters(rules: dict) -> list[int]:
     return sorted({r["encounter_id"] for r in rules.get("mechanics", []) if r["type"] == "scout" and r["encounter_id"]})
 
 
-def rules_hash(rules: dict) -> str:
-    """수집에 영향을 주는 주문 ID 묶음의 지문. 바뀌면 이벤트를 다시 받아야 한다."""
+def group_sigs(rules: dict) -> dict:
+    """수집 항목별 지문. 규칙이 바뀌면 지문이 달라진 항목만 다시 받는다(전체를 다시 받지 않는다)."""
+    ids = lambda xs: ",".join(str(i) for i in sorted(xs))
+    mech = rules.get("mechanics", [])
+    return {"combatant": "-", "interrupts": "-", "dispels": "-",          # 규칙과 무관한 항목
+            "casts": ids(rule_ids(rules, "casts")),
+            "buff_uses": ids(rule_ids(rules, "casts", "buff")),
+            "resources": ids(rule_ids(rules, "casts", "resource")),
+            "mech_debuffs": ids({i for r in mech for i in r["debuff_ids"]}),
+            "mech_damage": ids({i for r in mech for i in r["damage_ids"]}),
+            "avoid": ids(rule_ids(rules, "avoidable")),
+            "enemy_casts": ids(rule_ids(rules, "must_interrupt")),
+            "scout": ids(scout_encounters(rules))}
+
+
+def _legacy_hash(rules: dict, with_scout: bool) -> str:
     key = {g: rule_ids(rules, g) for g in ("avoidable", "must_interrupt")}
     key.update({"casts": rule_ids(rules, "casts"), "buffs": rule_ids(rules, "casts", "buff"),
                 "resources": rule_ids(rules, "casts", "resource"),
                 "mech_debuffs": sorted({i for r in rules.get("mechanics", []) for i in r["debuff_ids"]}),
-                "mech_damage": sorted({i for r in rules.get("mechanics", []) for i in r["damage_ids"]}),
-                "scout": scout_encounters(rules)})
+                "mech_damage": sorted({i for r in rules.get("mechanics", []) for i in r["damage_ids"]})})
+    if with_scout:
+        key["scout"] = scout_encounters(rules)
     return hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def rules_hash(rules: dict) -> str:
+    """(예전 방식) 규칙 전체의 지문. 예전에 받은 파일을 알아보는 데만 쓴다."""
+    return _legacy_hash(rules, True)
+
+
+def raw_sigs(raw: dict, rules: dict) -> dict:
+    """받아 둔 리포트가 항목별로 어떤 규칙으로 수집됐는지. 예전 파일(항목별 지문 없음)은 전체 지문으로 추정한다."""
+    if isinstance(raw.get("sigs"), dict):
+        return raw["sigs"]
+    cur, h = group_sigs(rules), raw.get("rules_hash")
+    if h in ("demo", _legacy_hash(rules, True)):
+        return cur
+    if h == _legacy_hash(rules, False):             # 자료 수집(scout) 도입 전 파일: 나머지 항목은 그대로 유효
+        return {**cur, "scout": ""}
+    return {}
