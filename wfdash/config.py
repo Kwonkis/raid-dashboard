@@ -104,6 +104,7 @@ def normalize_rules(raw: dict | None) -> dict:
                 "debuff_ids": debuff_ids, "damage_ids": damage_ids,
                 "type": str(r.get("type") or ""), "mistake": str(r.get("mistake") or "실수"),
                 "window": float(r.get("window_seconds") or 2), "radius": float(r.get("radius") or 0),
+                "min_near": int(r.get("min_near") or 3),
                 "key": str(r.get("key")),
                 "label": str(r.get("label") or r.get("key")),
                 "spell_ids": ids,
@@ -131,6 +132,12 @@ def rule_ids(rules: dict, group: str, source: str | None = None) -> list[int]:
                    if source is None or r.get("source", "cast") == source})
 
 
+def position_encounters(rules: dict) -> list[int]:
+    """공대원 전체의 위치 기록(시전 기록의 위치)이 필요한 네임드 ID. '빠져서 해제' 판정에 쓴다."""
+    return sorted({r["encounter_id"] for r in rules.get("mechanics", [])
+                   if r["type"] == "dispel_out" and r["configured"] and r["encounter_id"]})
+
+
 def scout_encounters(rules: dict) -> list[int]:
     """자료 수집(type: scout)으로 지정된 네임드 ID."""
     return sorted({r["encounter_id"] for r in rules.get("mechanics", []) if r["type"] == "scout" and r["encounter_id"]})
@@ -148,6 +155,7 @@ def group_sigs(rules: dict) -> dict:
             "mech_damage": ids({i for r in mech for i in r["damage_ids"]}),
             "avoid": ids(rule_ids(rules, "avoidable")),
             "enemy_casts": ids(rule_ids(rules, "must_interrupt")),
+            "mech_pos": ids(position_encounters(rules)),
             "scout": ids(scout_encounters(rules))}
 
 

@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 
 from . import config as C
-from .config import group_sigs, raw_sigs, rule_ids, rules_hash, scout_encounters
+from .config import group_sigs, position_encounters, raw_sigs, rule_ids, rules_hash, scout_encounters
 from .wcl import WCL, WCLError, WCLPointsError
 
 Q_GUILD = """
@@ -154,6 +154,9 @@ def _slim_tables(t: dict) -> dict:
     return out
 
 
+POS_KEYS = ("timestamp", "fight", "sourceID", "x", "y", "resourceActor")     # 위치 기록은 필요한 값만 남긴다
+
+
 def _slim_events(ev: dict) -> dict:
     out = {}
     for key, rows in ev.items():
@@ -162,7 +165,7 @@ def _slim_events(ev: dict) -> dict:
             continue
         slim = []
         for e in rows or []:
-            s = {k: e[k] for k in EVENT_KEYS if k in e}
+            s = {k: e[k] for k in (POS_KEYS if key == "mech_pos" else EVENT_KEYS) if k in e}
             if key == "combatant":
                 s["auras"] = [{"ability": a.get("ability") or a.get("abilityGameID") or a.get("guid")}
                               for a in e.get("auras") or []]
@@ -176,7 +179,7 @@ def _id_filter(ids: list[int], extra: str = "") -> str:
 
 
 def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: dict,
-                 only: set | None = None) -> dict:
+                 only: set | None = None, fights: list[dict] | None = None) -> dict:
     """규칙에 필요한 이벤트. only 를 주면 그 항목만 받는다(규칙이 바뀐 항목만 다시 받을 때)."""
     ev_ = lambda dtype, ids, extra="", **kw: wcl.events(code, fight_ids, end, dtype,
                                                         filter_expr=_id_filter(ids, extra), **kw)
@@ -187,7 +190,14 @@ def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: d
     avoid_ids, kick_ids = rule_ids(rules, "avoidable"), rule_ids(rules, "must_interrupt")
     buff_ids, res_ids = rule_ids(rules, "casts", "buff"), rule_ids(rules, "casts", "resource")
     # (항목, 받는 방법, 실패해도 넘어갈지, 실패 시 안내)
+    # 위치 기록: '빠져서 해제' 판정이 있는 네임드 전투만, 공대원 시전 기록에 딸린 위치를 받는다
+    pos_enc = position_encounters(rules)
+    pos_fights = [f for f in fights or [] if f.get("encounterID") in pos_enc]
+    pos_ids = [f["id"] for f in pos_fights]
+    pos_end = max((f["endTime"] for f in pos_fights), default=0)
     plan = [
+        ("mech_pos", lambda: wcl.events(code, pos_ids, pos_end, "Casts", filter_expr='type = "cast"', resources=True)
+         if pos_ids else [], "해당 기믹은 '미확인'으로 표시됩니다"),
         # 전투 시작 시점의 버프(도핑) — 규칙이 비어 있어도 받아 둔다. 주문 ID 사전 만들 때 쓴다.
         ("combatant", lambda: wcl.events(code, fight_ids, end, "CombatantInfo"), None),
         ("interrupts", lambda: wcl.events(code, fight_ids, end, "Interrupts"), None),
@@ -272,7 +282,7 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
 
 
 EVENT_GROUPS = ("combatant", "interrupts", "dispels", "casts", "buff_uses", "resources",
-                "mech_debuffs", "mech_damage", "avoid", "enemy_casts")
+                "mech_debuffs", "mech_damage", "mech_pos", "avoid", "enemy_casts")
 
 
 def stale_groups(cached: dict | None, rules: dict) -> set:
@@ -312,7 +322,7 @@ def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | Non
     if todo:
         if same:
             print(f"    바뀐 항목만 다시 받음: {', '.join(sorted(todo))}")
-        events.update(_slim_events(_rule_events(wcl, code, fight_ids, end, rules, todo)))
+        events.update(_slim_events(_rule_events(wcl, code, fight_ids, end, rules, todo, fights)))
     raw["events"] = events
     if same and (cached.get("rankings") or {}).get("available"):
         raw["rankings"] = cached["rankings"]

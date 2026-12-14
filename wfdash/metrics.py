@@ -65,6 +65,69 @@ def _roles(pd) -> dict[int, tuple[str, str]]:
 POTION_KEY = "potion_use"     # 물약·룬 준수 여부를 담는 도핑 항목 키
 
 
+def _mech_dispels(rule: dict, f: dict, deb_events: list, dmg_events: list, dispels: list, pos_events: list,
+                  actors: dict, death_ts: dict | None = None) -> list[dict]:
+    """'디버프에 걸린 사람이 본진에서 빠진 뒤 해제받아야 하는 기믹'을 해제 한 번씩 정리한다.
+
+    해제 순간, 걸린 사람의 반경(radius) 안에 그 디버프가 없는 생존 공대원이 min_near 명 이상 있었으면
+    '본진에서 풀림'으로 본다. 누구 탓인지는 정하지 않고 걸린 사람과 해제한 사람을 함께 남긴다.
+    위치: 걸린 사람은 디버프 피해 기록(1초마다), 나머지는 시전 기록에 딸린 위치(앞뒤 2.5초 안 가장 가까운 것).
+    """
+    import bisect
+    t_start, t_end = f["startTime"], f["endTime"]
+    ts = lambda e: e.get("timestamp") or 0
+    open_at: dict[int, float] = {}
+    spans: dict[int, list] = {}
+    for e in sorted(deb_events, key=ts):
+        if e.get("abilityGameID") not in rule["debuff_ids"] or e.get("targetID") not in actors:
+            continue
+        pid, typ = e["targetID"], e.get("type")
+        if typ == "applydebuff":
+            open_at[pid] = ts(e)
+        elif typ == "removedebuff" and pid in open_at:
+            spans.setdefault(pid, []).append((open_at.pop(pid), ts(e)))
+    track: dict[int, list] = {}
+    for e in pos_events:
+        if e.get("x") is not None and e.get("resourceActor") in (None, 1) and e.get("sourceID") in actors:
+            track.setdefault(e["sourceID"], []).append((ts(e), e["x"], e["y"]))
+    for e in dmg_events:
+        if e.get("x") is None:
+            continue
+        who = e.get("sourceID") if e.get("resourceActor") == 1 else e.get("targetID")
+        if who in actors:
+            track.setdefault(who, []).append((ts(e), e["x"], e["y"]))
+    for v in track.values():
+        v.sort()
+
+    def pos(pid, t, tol):
+        tr = track.get(pid) or []
+        i = bisect.bisect_left(tr, (t,))
+        best = min((tr[j] for j in (i - 1, i) if 0 <= j < len(tr)), key=lambda p: abs(p[0] - t), default=None)
+        return (best[1], best[2]) if best and abs(best[0] - t) <= tol else None
+
+    by: dict[int, list] = {}
+    for e in dispels:
+        if e.get("extraAbilityGameID") in rule["debuff_ids"]:
+            by.setdefault(e.get("targetID"), []).append((ts(e), e.get("sourceID")))
+    alive = lambda p, t: not any(d <= t for d in (death_ts or {}).get(p, []))
+    holding = lambda p, t: any(s0 <= t <= t1 for s0, t1 in spans.get(p, [])) or (p in open_at and open_at[p] <= t)
+    radius = (rule["radius"] or 8) * 100
+    out = []
+    for pid, ss in spans.items():
+        for s0, t in ss:
+            who = [src for d, src in by.get(pid, []) if abs(d - t) <= 300]
+            if not who:
+                continue                                # 해제가 아니라 사망·면역 등으로 풀린 경우는 다루지 않는다
+            p = pos(pid, t, 1200)
+            near = None
+            if p:
+                near = sorted(o for o in actors if o != pid and alive(o, t) and not holding(o, t - 100)
+                              for q in [pos(o, t, 2500)] if q and math.hypot(p[0] - q[0], p[1] - q[1]) <= radius)
+            out.append({"t": round((t - t_start) / 1000.0, 1), "holder": pid, "by": who[0] if who[0] in actors else None,
+                        "near": near, "dur": round((t - s0) / 1000.0, 1)})
+    return sorted(out, key=lambda x: x["t"])
+
+
 def _mech_bursts(rule: dict, f: dict, deb_events: list, dmg_events: list, actors: dict,
                  death_ts: dict | None = None) -> list[dict]:
     """'디버프에 걸린 사람이 무리에서 빠져야 하는 기믹'의 폭발을 하나씩 정리한다.
@@ -233,9 +296,13 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         have_src = {"cast": ok("casts"), "buff": ok("buff_uses"), "resource": ok("resources")}
         # 기믹 기록(전투별). 받은 적이 없거나 조회에 실패했으면 판정하지 않는다
         have_mech = ok("mech_debuffs") and ok("mech_damage")
+        have_pos = have_mech and ok("mech_pos") and ok("dispels")
         mech_deb: dict = {}
         mech_dmg: dict = {}
-        for src_key, bucket in (("mech_debuffs", mech_deb), ("mech_damage", mech_dmg)):
+        mech_pos: dict = {}
+        mech_disp: dict = {}
+        for src_key, bucket in (("mech_debuffs", mech_deb), ("mech_damage", mech_dmg),
+                                ("mech_pos", mech_pos), ("dispels", mech_disp)):
             for e in ev.get(src_key) or []:
                 bucket.setdefault(fight_of(e), []).append(e)
         avoid: dict[tuple, list] = {}
@@ -328,6 +395,35 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 death_ts: dict[int, list] = {}
                 for e in dlist:
                     death_ts.setdefault(e.get("id"), []).append(e.get("timestamp") or 0)
+                if rule["type"] == "dispel_out":
+                    if not have_pos:
+                        continue
+                    for d in _mech_dispels(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []),
+                                           mech_disp.get(fid, []), mech_pos.get(fid, []), actors, death_ts):
+                        if d["near"] is None:
+                            continue                    # 위치 기록이 없어 판정할 수 없는 해제
+                        bad = len(d["near"]) >= rule["min_near"]
+                        h_, b_ = d["holder"], d["by"]
+                        if not bad:
+                            who = []
+                        elif b_ in (None, h_):
+                            who = [(h_, f"{rule['label']} {rule['mistake']} (직접 해제)")]
+                        else:
+                            who = [(h_, f"{rule['label']} {rule['mistake']} (걸린 사람)"),
+                                   (b_, f"{rule['label']} {rule['mistake']} (해제한 사람)")]
+                        mech_out.append({"report": code, "fight": fid, "enc": enc, "week": wkey, "kind": "dispel",
+                                         "key": rule["key"], "label": rule["label"], "mistake": rule["mistake"],
+                                         "t": d["t"], "holders": nm([h_]), "hit": len(d["near"]),
+                                         "outsiders": nm(d["near"]),
+                                         "culprits": [{"name": actors[p]["name"], "n": len(d["near"]), "what": w}
+                                                      for p, w in who],
+                                         "tip": [f"{rule['radius']:g}m 안 {len(d['near'])}명",
+                                                 f"걸린 사람: {actors[h_]['name']}",
+                                                 f"해제: {actors[b_]['name'] if b_ else '?'} · 걸린 뒤 {d['dur']:g}초"],
+                                         "basis": "위치", "ok": not bad})
+                        for p, w in who:
+                            mech_blame.setdefault(p, []).append(w)
+                    continue
                 for b in _mech_bursts(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []), actors, death_ts):
                     who = [{"name": actors[p]["name"], "n": n,
                             "what": f"{rule['label']} " + ("걸린 채 사망" if p in b["died"] else rule["mistake"])}
@@ -474,6 +570,15 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     rules_out = {g: [{"key": r["key"], "label": r["label"], "configured": r["configured"],
                       "required": r["required"], "encounter_id": r["encounter_id"]} for r in rules[g]]
                  for g in rules}
+    for r_out, r in zip(rules_out["mechanics"], rules["mechanics"]):      # 실수 탭에 보여 줄 기믹별 설명
+        if r["type"] == "dispel_out":
+            r_out.update({"unit": "해제", "count": "주변 인원", "desc":
+                          f"해제되는 순간 걸린 사람의 {r['radius'] or 8:g}m 안에 이 디버프가 없는 공대원이 {r['min_near']}명 이상 "
+                          f"있었으면 '{r['mistake']}'으로 봅니다. 누구 탓인지는 가리지 않고 걸린 사람과 해제한 사람을 함께 표시합니다."})
+        else:
+            r_out.update({"unit": "폭발", "count": "휘말린 인원", "desc":
+                          "디버프가 없는 사람이 폭발 피해를 입으면 실수로 봅니다. 누구 때문인지는 폭발 순간의 위치로 가립니다"
+                          "(대상 외 피해자가 폭발 반경 안에 있던 대상자). 사망으로 일찍 터진 경우는 '걸린 채 사망'으로 구분합니다."})
     if any(r["compliance"] and r["configured"] for r in rules["casts"]):
         # 물약·룬 준수 여부는 도핑 항목처럼 ✓/✗ 로 보여 주고 준수율에 넣는다
         rules_out["consumables"].append({"key": POTION_KEY, "label": "물약·룬 (처치)",

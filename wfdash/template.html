@@ -546,18 +546,21 @@ function viewMiss(){
     const sub = [h("h3", null, e.name)];
     for (const r of rules){
       const mine = inc.filter(m => m.key === r.key), b = mine.filter(m => !m.ok);
-      sub.push(h("p", {class:"note"}, mine.length
-        ? `${r.label}: 폭발 ${mine.length}회 중 깨끗한 처리 ${mine.length - b.length}회 · 실수 ${b.length}회 (원인 특정 ${b.filter(m => m.culprits.length).length}회, 특정 불가 ${b.filter(m => !m.culprits.length).length}회)`
-        : `${r.label}: 이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음)`));
+      const u = r.unit || "폭발", nk = b.filter(m => !m.culprits.length).length;
+      sub.push(h("p", {class:"note"}, h("strong", null, r.label + " "), mine.length
+        ? `${u} ${mine.length}회 중 정상 ${mine.length - b.length}회 · 실수 ${b.length}회` + (nk ? ` (특정 불가 ${nk}회)` : "")
+        : "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음)"));
+      if (r.desc) sub.push(h("p", {class:"note"}, r.desc));
     }
     if (known.length){
       const g = {};                               // 캐릭터 + 실수 종류별로 묶기
       for (const m of known) for (const c of m.culprits){ const k = c.name + "|" + c.what; (g[k] = g[k] || {name:c.name, what:c.what, basis:new Set(), list:[], n:0}); g[k].basis.add(m.basis); g[k].list.push({m, n:c.n}); g[k].n += c.n; }
       const rows = Object.values(g).sort((a,b) => b.n - a.n || b.list.length - a.list.length || a.name.localeCompare(b.name));
-      sub.push(dataTable([{label:"캐릭터"},{label:"실수"},{label:"횟수",cls:"num"},{label:"휘말린 인원",cls:"num"},{label:"근거"},{label:"발생 (트라이 · 시각 · 휘말린 인원)",cls:"txt"}],
+      const cn = rules[0].count || "휘말린 인원";
+      sub.push(dataTable([{label:"캐릭터"},{label:"실수"},{label:"횟수",cls:"num"},{label:cn,cls:"num"},{label:"근거"},{label:`발생 (트라이 · 시각 · ${cn})`,cls:"txt"}],
         rows.map(x => ({cells:[[h("span", {class:"name", onclick: () => goPlayer(x.name)}, x.name), ROLE_OF[x.name] === "tank" ? h("span", {class:"cls"}, " 탱커") : null],
           x.what, fmt(x.list.length), fmt(x.n) + "명", [...x.basis].join(", "),
-          h("span", null, x.list.map(({m, n}) => h("span", {style:{marginRight:"12px", whiteSpace:"nowrap"}}, tip(when(m), [`대상 외 ${m.outsiders.length}명 피해`, `대상: ${m.holders.join(", ")}`]), `${n}명`)))]}))));
+          h("span", null, x.list.map(({m, n}) => h("span", {style:{marginRight:"12px", whiteSpace:"nowrap"}}, tip(when(m), m.tip || [`대상 외 ${m.outsiders.length}명 피해`, `대상: ${m.holders.join(", ")}`]), `${n}명`)))]}))));
     }
     if (unknown.length){
       sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, "원인을 한 사람으로 특정하지 못한 폭발 (대상자 중 누군가가 빠지지 않음)"));
@@ -568,7 +571,7 @@ function viewMiss(){
     blocks.push(h("div", null, sub));
   }
   root.append(card(`네임드별 기믹 실수 — ${zone.name} · ${wk === "all" ? "전체 기간" : WL[wk]}`,
-    "디버프가 없는 사람이 폭발 피해를 입은 경우를 실수로 집계합니다. 누구 때문인지는 폭발 순간의 위치 기록으로 가립니다(대상 외 피해자가 폭발 반경 안에 있던 대상자). '휘말린 인원'은 그 사람의 폭발에 맞은 대상 외 인원입니다. 디버프가 사망으로 일찍 풀리며 터진 경우는 '걸린 채 사망'으로 구분하고, 근거가 없으면 '특정 불가'로 남깁니다. 시각을 누르면 해당 전투 로그가 열립니다",
+"네임드마다 정해 둔 기믹을 로그의 위치 기록으로 판정합니다. 판정 기준은 기믹 이름 아래에 적혀 있고, 시각을 누르면 해당 전투 로그가 열립니다",
     blocks.length ? blocks : h("div", {class:"empty"}, "이 공격대에 등록된 기믹 규칙이 없습니다. rules.yaml 의 mechanics 에 추가하면 표시됩니다."),
     noRule.length && blocks.length ? h("p", {class:"note", style:{marginTop:"12px"}}, "기믹 규칙이 아직 없는 네임드: " + noRule.join(", ")) : null));
 
