@@ -237,6 +237,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 for rule in rules["consumables"]:
                     if role not in rule["roles"]:
                         continue
+                    if rule["scope"] == "kill" and not kill:
+                        continue                  # 처치한 전투에서만 판정하는 항목
                     if not rule["configured"] or have is None:
                         cons[rule["key"]] = None
                     elif rule["groups"]:

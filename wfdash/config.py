@@ -112,6 +112,8 @@ def normalize_rules(raw: dict | None) -> dict:
                 "classes": [str(c) for c in (r.get("classes") or [])],
                 "specs_exclude": [str(c) for c in (r.get("specs_exclude") or [])],
                 "compliance": bool(r.get("compliance", False)),
+                # 판정 범위: all = 모든 트라이, kill = 처치한 전투만
+                "scope": "kill" if str(r.get("scope") or "all").lower() == "kill" else "all",
             })
         rules[group] = items
     return rules
