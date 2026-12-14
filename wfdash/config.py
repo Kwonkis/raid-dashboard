@@ -42,7 +42,7 @@ def use_demo() -> None:
     OUT_DIR = ROOT / "out_demo"
 
 
-RULE_GROUPS = ("consumables", "casts", "avoidable", "must_interrupt")
+RULE_GROUPS = ("consumables", "casts", "avoidable", "must_interrupt", "mechanics")
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -96,7 +96,14 @@ def normalize_rules(raw: dict | None) -> dict:
                 gids = [int(x) for x in ((g or {}).get("spell_ids") or [])]
                 groups.append({"name": str(gname), "spell_ids": gids, "need": int((g or {}).get("need") or 1)})
                 ids.extend(i for i in gids if i not in ids)
+            # 기믹 규칙(mechanics): 디버프 ID 와 그 디버프가 터질 때의 피해 ID
+            debuff_ids = [int(x) for x in (r.get("debuff_ids") or [])]
+            damage_ids = [int(x) for x in (r.get("damage_ids") or [])]
+            ids.extend(i for i in debuff_ids + damage_ids if i not in ids)
             items.append({
+                "debuff_ids": debuff_ids, "damage_ids": damage_ids,
+                "type": str(r.get("type") or ""), "mistake": str(r.get("mistake") or "실수"),
+                "window": float(r.get("window_seconds") or 2), "radius": float(r.get("radius") or 0),
                 "key": str(r.get("key")),
                 "label": str(r.get("label") or r.get("key")),
                 "spell_ids": ids,
@@ -128,5 +135,7 @@ def rules_hash(rules: dict) -> str:
     """수집에 영향을 주는 주문 ID 묶음의 지문. 바뀌면 이벤트를 다시 받아야 한다."""
     key = {g: rule_ids(rules, g) for g in ("avoidable", "must_interrupt")}
     key.update({"casts": rule_ids(rules, "casts"), "buffs": rule_ids(rules, "casts", "buff"),
-                "resources": rule_ids(rules, "casts", "resource")})
+                "resources": rule_ids(rules, "casts", "resource"),
+                "mech_debuffs": sorted({i for r in rules.get("mechanics", []) for i in r["debuff_ids"]}),
+                "mech_damage": sorted({i for r in rules.get("mechanics", []) for i in r["damage_ids"]})})
     return hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:12]

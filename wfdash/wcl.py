@@ -113,15 +113,15 @@ class WCL:
     # ---- 이벤트 페이지 넘김 -------------------------------------------------
     def events(self, code: str, fight_ids: list[int], end_time: float, data_type: str,
                hostility: str = "Friendlies", filter_expr: str | None = None,
-               max_pages: int = 40) -> list[dict]:
+               max_pages: int = 40, resources: bool = False) -> list[dict]:
         """리포트의 이벤트를 끝까지 받아 온다. 시간은 리포트 시작 기준 ms."""
         q = """
         query($code:String,$fights:[Int],$start:Float,$end:Float,$filter:String){
           reportData{ report(code:$code){
             events(fightIDs:$fights, startTime:$start, endTime:$end, dataType:%s,
-                   hostilityType:%s, filterExpression:$filter, limit:10000){
+                   hostilityType:%s, filterExpression:$filter%s, limit:10000){
               data nextPageTimestamp
-            } } } }""" % (data_type, hostility)
+            } } } }""" % (data_type, hostility, ", includeResources:true" if resources else "")
         out: list[dict] = []
         start = 0.0
         for _ in range(max_pages):

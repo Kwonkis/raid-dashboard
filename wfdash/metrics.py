@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import statistics
 from datetime import datetime, timedelta, timezone
 
@@ -64,6 +65,66 @@ def _roles(pd) -> dict[int, tuple[str, str]]:
 POTION_KEY = "potion_use"     # 물약·룬 준수 여부를 담는 도핑 항목 키
 
 
+def _mech_bursts(rule: dict, f: dict, deb_events: list, dmg_events: list, actors: dict) -> list[dict]:
+    """'디버프에 걸린 사람이 무리에서 빠져야 하는 기믹'의 폭발을 하나씩 정리한다.
+
+    - 대상자(holders): 폭발 시점에 그 디버프를 갖고 있던(막 풀린) 사람
+    - 대상 외 피해자(outsiders): 디버프가 없는데 폭발 피해를 입은 사람 → 있으면 '실수가 난 폭발'
+    - 누구의 실수인지는 근거가 있을 때만 정한다:
+        1) 피해 기록의 출처가 플레이어(대상자)로 찍혀 있으면 그 사람        → 근거 '피해 출처'
+        2) 위치 기록이 있으면 대상 외 피해자와 가장 가까이 있던 대상자       → 근거 '위치(추정)'
+        3) 둘 다 없으면 정하지 않는다                                        → 근거 '특정 불가'
+    """
+    t_start, t_end = f["startTime"], f["endTime"]
+    ts = lambda e: e.get("timestamp") or 0
+    open_at: dict[int, float] = {}
+    spans: dict[int, list] = {}
+    for e in sorted(deb_events, key=ts):
+        if e.get("abilityGameID") not in rule["debuff_ids"] or e.get("targetID") not in actors:
+            continue
+        pid, typ = e["targetID"], e.get("type")
+        if typ in ("applydebuff", "applydebuffstack", "refreshdebuff"):
+            open_at.setdefault(pid, ts(e))
+        elif typ == "removedebuff":
+            spans.setdefault(pid, []).append((open_at.pop(pid, t_start), ts(e)))
+    for pid, s in open_at.items():
+        spans.setdefault(pid, []).append((s, t_end))
+
+    hits = sorted((e for e in dmg_events if e.get("abilityGameID") in rule["damage_ids"]
+                   and e.get("type") == "damage" and e.get("targetID") in actors), key=ts)
+    bursts: list[list] = []
+    for e in hits:                      # 1.5초 안에 이어진 피해는 한 번의 폭발로 묶는다
+        if bursts and ts(e) - ts(bursts[-1][-1]) <= 1500:
+            bursts[-1].append(e)
+        else:
+            bursts.append([e])
+    win = rule["window"] * 1000
+    out = []
+    for b in bursts:
+        a, z = ts(b[0]), ts(b[-1])
+        holders = sorted(p for p, ss in spans.items() if any(s <= z + win and t >= a - win for s, t in ss))
+        victims = sorted({e["targetID"] for e in b})
+        outsiders = [p for p in victims if p not in holders]
+        culprits, basis = [], None
+        if outsiders:
+            src = {e.get("sourceID") for e in b
+                   if e.get("sourceID") in actors and e.get("targetID") != e.get("sourceID")}
+            pos = {e["targetID"]: (e["x"], e["y"]) for e in b
+                   if e.get("x") is not None and e.get("y") is not None and e.get("resourceActor") in (None, 2)}
+            hp, op = [p for p in holders if p in pos], [p for p in outsiders if p in pos]
+            if src:
+                culprits, basis = sorted(src), "피해 출처"
+            elif hp and op:
+                dist = {p: min(math.hypot(pos[p][0] - pos[o][0], pos[p][1] - pos[o][1]) for o in op) for p in hp}
+                limit = rule["radius"] if rule["radius"] > 0 else min(dist.values()) * 1.5 + 1
+                culprits, basis = sorted(p for p, d in dist.items() if d <= limit), "위치(추정)"
+            else:
+                basis = "특정 불가"
+        out.append({"t": round((a - t_start) / 1000.0, 1), "holders": holders, "victims": victims,
+                    "outsiders": outsiders, "culprits": culprits, "basis": basis})
+    return out
+
+
 def _aura_id(a: dict):
     return a.get("ability") or a.get("abilityGameID") or a.get("guid")
 
@@ -87,6 +148,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     site_host = cfg["wcl"]["site_host"]
     overrides = cfg.get("roster_overrides") or {}
     fights_out, pf_out, deaths_out, kicks_out, reports_out = [], [], [], [], []
+    mech_out: list[dict] = []
     weeks: dict[str, str] = {}
     encounters: dict[int, dict] = {}
     players: dict[str, dict] = {}
@@ -140,6 +202,13 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         have_src = {"cast": fresh and ev.get("casts") is not None,
                     "buff": fresh and ev.get("buff_uses") is not None,
                     "resource": fresh and ev.get("resources") is not None}
+        # 기믹 기록(전투별). 받은 적이 없거나 조회에 실패했으면 판정하지 않는다
+        have_mech = fresh and ev.get("mech_debuffs") is not None and ev.get("mech_damage") is not None
+        mech_deb: dict = {}
+        mech_dmg: dict = {}
+        for src_key, bucket in (("mech_debuffs", mech_deb), ("mech_damage", mech_dmg)):
+            for e in ev.get(src_key) or []:
+                bucket.setdefault(fight_of(e), []).append(e)
         avoid: dict[tuple, list] = {}
         for e in ev.get("avoid") or []:
             k = (fight_of(e), e.get("targetID"), e.get("abilityGameID"))
@@ -221,6 +290,20 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                     if r["role"] == role:
                         r["idx"] = round(r[key] / med * 100, 1) if med else None
             judge = dur >= th["min_fight_seconds"]
+            # 기믹 실수: 이 전투의 폭발을 정리하고, 원인이 특정된 사람에게만 표시를 붙인다
+            mech_blame: dict[int, list] = {}
+            for rule in rules["mechanics"]:
+                if not rule["configured"] or rule["encounter_id"] not in (0, enc) or not have_mech:
+                    continue
+                nm = lambda ids: [actors[i]["name"] for i in ids]
+                for b in _mech_bursts(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []), actors):
+                    mech_out.append({"report": code, "fight": fid, "enc": enc, "week": wkey,
+                                     "key": rule["key"], "label": rule["label"], "mistake": rule["mistake"],
+                                     "t": b["t"], "holders": nm(b["holders"]), "hit": len(b["victims"]),
+                                     "outsiders": nm(b["outsiders"]), "culprits": nm(b["culprits"]),
+                                     "basis": b["basis"], "ok": not b["outsiders"]})
+                    for p in b["culprits"]:
+                        mech_blame.setdefault(p, []).append(f"{rule['label']} {rule['mistake']}")
             for r in rows:
                 pid = r.pop("_pid")
                 name, role = r["name"], r["role"]
@@ -315,6 +398,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                     for rule in rules["casts"]:
                         if rule["required"] and uses.get(rule["key"]) == 0:
                             flags.append(f"{rule['label']} 미사용")
+                flags.extend(dict.fromkeys(mech_blame.get(pid, [])))     # 기믹 실수(원인이 특정된 경우만)
+                r["mech_miss"] = len(mech_blame.get(pid, []))
                 r["flags"] = flags
                 pf_out.append(r)
 
@@ -352,7 +437,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                     "server_rank": s.get("serverRank"), "best_avg": zr.get("bestPerformanceAverage")}
 
     rules_out = {g: [{"key": r["key"], "label": r["label"], "configured": r["configured"],
-                      "required": r["required"]} for r in rules[g]] for g in rules}
+                      "required": r["required"], "encounter_id": r["encounter_id"]} for r in rules[g]]
+                 for g in rules}
     if any(r["compliance"] and r["configured"] for r in rules["casts"]):
         # 물약·룬 준수 여부는 도핑 항목처럼 ✓/✗ 로 보여 주고 준수율에 넣는다
         rules_out["consumables"].append({"key": POTION_KEY, "label": "물약·룬 (처치)",
@@ -371,6 +457,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         "reports": reports_out, "fights": fights_out, "pf": pf_out, "deaths": deaths_out, "kicks": kicks_out,
         "rules": rules_out,
         "rankings": {"guild": extras.get("guild") or {}, "players": allstars},
+        "mech": mech_out,
     }
     C.DATA_DIR.mkdir(parents=True, exist_ok=True)
     (C.DATA_DIR / "dataset.json").write_text(json.dumps(dataset, ensure_ascii=False), encoding="utf-8")

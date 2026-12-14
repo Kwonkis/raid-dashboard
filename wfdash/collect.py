@@ -120,7 +120,8 @@ def _fight_tables(wcl: WCL, code: str, fight_ids: list[int], per_request: int) -
 
 
 EVENT_KEYS = ("timestamp", "type", "fight", "sourceID", "targetID", "abilityGameID",
-              "extraAbilityGameID", "amount", "absorbed", "resourceChange", "waste")
+              "extraAbilityGameID", "amount", "absorbed", "resourceChange", "waste",
+              "x", "y", "resourceActor", "hitType", "tick", "unmitigatedAmount")
 
 
 def _slim_tables(t: dict) -> dict:
@@ -195,6 +196,20 @@ def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: d
             ev[key] = wcl.events(code, fight_ids, end, dtype, filter_expr=_id_filter(ids, extra))
         except WCLError as e:
             print(f"::warning::{code} {dtype} 기록 조회 실패 — 해당 물약 사용은 '미확인'으로 표시됩니다: {e}")
+            ev[key] = None
+    # 기믹 수행 판정용: 디버프가 걸리고 풀린 기록, 그 디버프가 터질 때의 피해 기록(위치 포함)
+    mech = rules.get("mechanics") or []
+    deb_ids = sorted({i for m in mech for i in m["debuff_ids"]})
+    dmg_ids = sorted({i for m in mech for i in m["damage_ids"]})
+    for key, dtype, ids, res in (("mech_debuffs", "Debuffs", deb_ids, False),
+                                 ("mech_damage", "DamageTaken", dmg_ids, True)):
+        if not ids:
+            ev[key] = []
+            continue
+        try:
+            ev[key] = wcl.events(code, fight_ids, end, dtype, filter_expr=_id_filter(ids), resources=res)
+        except WCLError as e:
+            print(f"::warning::{code} 기믹 {dtype} 기록 조회 실패 — 해당 기믹은 '미확인'으로 표시됩니다: {e}")
             ev[key] = None
     avoid_ids = rule_ids(rules, "avoidable")
     ev["avoid"] = wcl.events(code, fight_ids, end, "DamageTaken", filter_expr=_id_filter(avoid_ids)) if avoid_ids else []
