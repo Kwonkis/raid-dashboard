@@ -131,11 +131,17 @@ def rule_ids(rules: dict, group: str, source: str | None = None) -> list[int]:
                    if source is None or r.get("source", "cast") == source})
 
 
+def scout_encounters(rules: dict) -> list[int]:
+    """자료 수집(type: scout)으로 지정된 네임드 ID."""
+    return sorted({r["encounter_id"] for r in rules.get("mechanics", []) if r["type"] == "scout" and r["encounter_id"]})
+
+
 def rules_hash(rules: dict) -> str:
     """수집에 영향을 주는 주문 ID 묶음의 지문. 바뀌면 이벤트를 다시 받아야 한다."""
     key = {g: rule_ids(rules, g) for g in ("avoidable", "must_interrupt")}
     key.update({"casts": rule_ids(rules, "casts"), "buffs": rule_ids(rules, "casts", "buff"),
                 "resources": rule_ids(rules, "casts", "resource"),
                 "mech_debuffs": sorted({i for r in rules.get("mechanics", []) for i in r["debuff_ids"]}),
-                "mech_damage": sorted({i for r in rules.get("mechanics", []) for i in r["damage_ids"]})})
+                "mech_damage": sorted({i for r in rules.get("mechanics", []) for i in r["damage_ids"]}),
+                "scout": scout_encounters(rules)})
     return hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:12]

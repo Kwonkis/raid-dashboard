@@ -65,15 +65,19 @@ def _roles(pd) -> dict[int, tuple[str, str]]:
 POTION_KEY = "potion_use"     # 물약·룬 준수 여부를 담는 도핑 항목 키
 
 
-def _mech_bursts(rule: dict, f: dict, deb_events: list, dmg_events: list, actors: dict) -> list[dict]:
+def _mech_bursts(rule: dict, f: dict, deb_events: list, dmg_events: list, actors: dict,
+                 death_ts: dict | None = None) -> list[dict]:
     """'디버프에 걸린 사람이 무리에서 빠져야 하는 기믹'의 폭발을 하나씩 정리한다.
 
-    - 대상자(holders): 폭발 시점에 그 디버프를 갖고 있던(막 풀린) 사람
+    - 주인(owners): 폭발 순간에 디버프가 풀린 사람. 그 사람 자리에서 폭발이 일어난다
     - 대상 외 피해자(outsiders): 디버프가 없는데 폭발 피해를 입은 사람 → 있으면 '실수가 난 폭발'
-    - 누구의 실수인지는 근거가 있을 때만 정한다:
-        1) 피해 기록의 출처가 플레이어(대상자)로 찍혀 있으면 그 사람        → 근거 '피해 출처'
-        2) 위치 기록이 있으면 대상 외 피해자와 가장 가까이 있던 대상자       → 근거 '위치(추정)'
-        3) 둘 다 없으면 정하지 않는다                                        → 근거 '특정 불가'
+    - 누구 때문인지:
+        1) 폭발 반경(radius)을 알면 → 대상 외 피해자가 그 반경 안에 있던 주인      근거 '위치'
+        2) 반경을 모르면           → 대상 외 피해자와 가장 가까이 있던 주인          근거 '위치(추정)'
+        3) 위치 기록이 없는 주인이 한 명뿐이면 남은 피해는 그 사람                    근거 '단독 폭발'
+        4) 그래도 남으면 정하지 않는다                                              근거 '특정 불가'
+      디버프가 사망으로 풀리며 터진 경우는 '안 빠짐'이 아니라 '걸린 채 사망'으로 구분한다.
+    위치 값은 와우로그 기준 1/100 미터 단위다.
     """
     t_start, t_end = f["startTime"], f["endTime"]
     ts = lambda e: e.get("timestamp") or 0
@@ -86,12 +90,13 @@ def _mech_bursts(rule: dict, f: dict, deb_events: list, dmg_events: list, actors
         if typ in ("applydebuff", "applydebuffstack", "refreshdebuff"):
             open_at.setdefault(pid, ts(e))
         elif typ == "removedebuff":
-            spans.setdefault(pid, []).append((open_at.pop(pid, t_start), ts(e)))
+            spans.setdefault(pid, []).append((open_at.pop(pid, t_start), ts(e), True))
     for pid, s in open_at.items():
-        spans.setdefault(pid, []).append((s, t_end))
+        spans.setdefault(pid, []).append((s, t_end, False))
 
     hits = sorted((e for e in dmg_events if e.get("abilityGameID") in rule["damage_ids"]
-                   and e.get("type") == "damage" and e.get("targetID") in actors), key=ts)
+                   and e.get("type") == "damage" and e.get("targetID") in actors
+                   and (e.get("amount") or 0) + (e.get("absorbed") or 0) > 0), key=ts)   # 면역(무적)은 피해로 치지 않는다
     bursts: list[list] = []
     for e in hits:                      # 1.5초 안에 이어진 피해는 한 번의 폭발로 묶는다
         if bursts and ts(e) - ts(bursts[-1][-1]) <= 1500:
@@ -99,29 +104,53 @@ def _mech_bursts(rule: dict, f: dict, deb_events: list, dmg_events: list, actors
         else:
             bursts.append([e])
     win = rule["window"] * 1000
+    radius = rule["radius"] * 100
+    full = max((t - s0 for ss in spans.values() for s0, t, done in ss if done), default=0)
     out = []
     for b in bursts:
         a, z = ts(b[0]), ts(b[-1])
-        holders = sorted(p for p, ss in spans.items() if any(s <= z + win and t >= a - win for s, t in ss))
+        holders = sorted(p for p, ss in spans.items() if any(s <= z + win and t >= a - win for s, t, _ in ss))
+        owners = sorted(p for p, ss in spans.items() if any(done and a - 500 <= t <= z + 500 for _, t, done in ss))
+        owners = owners or holders
         victims = sorted({e["targetID"] for e in b})
-        outsiders = [p for p in victims if p not in holders]
-        culprits, basis = [], None
+        outsiders = [p for p in victims if p not in owners]
+        blame: dict[int, list] = {}
+        basis = None
         if outsiders:
-            src = {e.get("sourceID") for e in b
-                   if e.get("sourceID") in actors and e.get("targetID") != e.get("sourceID")}
             pos = {e["targetID"]: (e["x"], e["y"]) for e in b
                    if e.get("x") is not None and e.get("y") is not None and e.get("resourceActor") in (None, 2)}
-            hp, op = [p for p in holders if p in pos], [p for p in outsiders if p in pos]
+            dist = lambda p, o: math.hypot(pos[p][0] - pos[o][0], pos[p][1] - pos[o][1])
+            hp, op = [p for p in owners if p in pos], [p for p in outsiders if p in pos]
+            src = sorted({e.get("sourceID") for e in b
+                          if e.get("sourceID") in actors and e.get("targetID") != e.get("sourceID")})
+            left = list(outsiders)
             if src:
-                culprits, basis = sorted(src), "피해 출처"
+                blame, basis, left = {p: list(outsiders) for p in src}, "피해 출처", []
+            elif hp and op and radius > 0:
+                for o in op:
+                    near = [p for p in hp if dist(p, o) <= radius + 100]        # 1m 여유
+                    for p in near:
+                        blame.setdefault(p, []).append(o)
+                    if near:
+                        left.remove(o)
+                basis = "위치" if blame else None
             elif hp and op:
-                dist = {p: min(math.hypot(pos[p][0] - pos[o][0], pos[p][1] - pos[o][1]) for o in op) for p in hp}
-                limit = rule["radius"] if rule["radius"] > 0 else min(dist.values()) * 1.5 + 1
-                culprits, basis = sorted(p for p, d in dist.items() if d <= limit), "위치(추정)"
-            else:
+                d = {p: min(dist(p, o) for o in op) for p in hp}
+                limit = min(d.values()) * 1.5 + 100
+                blame, basis, left = {p: list(op) for p, v in d.items() if v <= limit}, "위치(추정)", []
+            blind = [p for p in owners if p not in pos]
+            if left and len(blind) == 1:                     # 위치 기록이 없는 주인이 한 명뿐 → 남은 피해는 그 사람
+                blame.setdefault(blind[0], []).extend(left)
+                basis, left = basis or "단독 폭발", []
+            if not blame:
                 basis = "특정 불가"
-        out.append({"t": round((a - t_start) / 1000.0, 1), "holders": holders, "victims": victims,
-                    "outsiders": outsiders, "culprits": culprits, "basis": basis})
+        # 디버프가 제 시간(가장 긴 유지 시간)보다 일찍, 사망과 함께 풀렸으면 '걸린 채 사망'
+        died = [p for p in blame if any(abs(t - x) <= 1000 for x in (death_ts or {}).get(p, [])
+                                        for s0, t, done in spans.get(p, [])
+                                        if done and a - 500 <= t <= z + 500 and t - s0 < full - 500)]
+        out.append({"t": round((a - t_start) / 1000.0, 1), "holders": holders, "owners": owners, "victims": victims,
+                    "outsiders": outsiders, "basis": basis,
+                    "blame": {p: len(set(v)) for p, v in blame.items()}, "died": died})
     return out
 
 
@@ -296,14 +325,20 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 if not rule["configured"] or rule["encounter_id"] not in (0, enc) or not have_mech:
                     continue
                 nm = lambda ids: [actors[i]["name"] for i in ids]
-                for b in _mech_bursts(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []), actors):
+                death_ts: dict[int, list] = {}
+                for e in dlist:
+                    death_ts.setdefault(e.get("id"), []).append(e.get("timestamp") or 0)
+                for b in _mech_bursts(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []), actors, death_ts):
+                    who = [{"name": actors[p]["name"], "n": n,
+                            "what": f"{rule['label']} " + ("걸린 채 사망" if p in b["died"] else rule["mistake"])}
+                           for p, n in sorted(b["blame"].items(), key=lambda x: -x[1])]
                     mech_out.append({"report": code, "fight": fid, "enc": enc, "week": wkey,
                                      "key": rule["key"], "label": rule["label"], "mistake": rule["mistake"],
-                                     "t": b["t"], "holders": nm(b["holders"]), "hit": len(b["victims"]),
-                                     "outsiders": nm(b["outsiders"]), "culprits": nm(b["culprits"]),
+                                     "t": b["t"], "holders": nm(b["owners"]), "hit": len(b["victims"]),
+                                     "outsiders": nm(b["outsiders"]), "culprits": who,
                                      "basis": b["basis"], "ok": not b["outsiders"]})
-                    for p in b["culprits"]:
-                        mech_blame.setdefault(p, []).append(f"{rule['label']} {rule['mistake']}")
+                    for p, w in zip(sorted(b["blame"], key=lambda x: -b["blame"][x]), who):
+                        mech_blame.setdefault(p, []).append(w["what"])
             for r in rows:
                 pid = r.pop("_pid")
                 name, role = r["name"], r["role"]

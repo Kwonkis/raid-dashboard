@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 
 from . import config as C
-from .config import rule_ids, rules_hash
+from .config import rule_ids, rules_hash, scout_encounters
 from .wcl import WCL, WCLError
 
 Q_GUILD = """
@@ -236,6 +236,35 @@ def _rankings(wcl: WCL, code: str, kill_ids: list[int]) -> dict:
             "error": (errs[0].get("message") if errs else None)}
 
 
+def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> dict:
+    """기믹 규칙을 만들기 전 살펴볼 자료: 지정한 네임드 전투의 디버프, 받은 피해(평타 제외), 시전 기록.
+    피해·시전 기록에는 위치가 들어 있어 '누가 어디에 서 있었는지'를 확인할 수 있다."""
+    ids = [f["id"] for f in fights if f.get("encounterID") in encounters]
+    if not ids:
+        return {}
+    end = max(f["endTime"] for f in fights if f["id"] in ids)
+    out: dict = {}
+    for key, dtype, flt, res in (("debuffs", "Debuffs", None, False),
+                                 ("damage", "DamageTaken", "ability.id != 1", True),
+                                 ("casts", "Casts", 'type = "cast"', True)):
+        try:
+            out[key] = wcl.events(code, ids, end, dtype, filter_expr=flt, resources=res)
+        except WCLError as e:
+            print(f"::warning::{code} 자료 수집({dtype}) 실패: {e}")
+            out[key] = None
+    out = _slim_events(out)
+    try:
+        data, _ = wcl.query(Q_ABILITIES, {"code": code})
+        seen = {e.get("abilityGameID") for rows in out.values() for e in rows or []}
+        out["names"] = {str(a["gameID"]): a.get("name")
+                        for a in (data["reportData"]["report"]["masterData"].get("abilities") or [])
+                        if a.get("gameID") in seen}
+    except (WCLError, KeyError, TypeError) as e:
+        print(f"::warning::{code} 자료 수집(기술 이름) 실패: {e}")
+        out["names"] = {}
+    return out
+
+
 def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | None = None) -> dict:
     data, _ = wcl.query(Q_REPORT, {"code": code})
     base = (data.get("reportData") or {}).get("report")
@@ -253,6 +282,9 @@ def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | Non
         wcl, code, fight_ids, int(cfg["collect"]["fights_per_request"]))
     raw["events"] = _slim_events(_rule_events(wcl, code, fight_ids, end, rules))
     raw["rankings"] = _rankings(wcl, code, [f["id"] for f in fights if f.get("kill")])
+    scout = scout_encounters(rules)
+    if scout:
+        raw["scout"] = _scout(wcl, code, fights, scout)
     return raw
 
 
