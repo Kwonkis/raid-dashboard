@@ -7,10 +7,12 @@
 #  - groups 를 적으면: 묶음마다 걸려 있는 개수를 세어 need 이상인지 본다
 #      match: any → 묶음 하나만 채워도 충족 (영약 1개 "또는" 비약 2개)
 #      match: all → 모든 묶음을 채워야 충족 (영약 1개 "그리고" 비약 2개)
+#  - scope: kill 이면 처치한 전투에서만 판정 (없으면 60초 이상 모든 트라이)
 consumables:
   - key: flask
-    label: 영약·비약
+    label: 영약·비약 (처치)
     roles: [tank, healer, dps]
+    scope: kill
     match: any
     groups:
       영약:
@@ -26,6 +28,7 @@ consumables:
           - 17538     # 살쾡이의 비약
           - 17038     # 눈사태일족 화주
           - 11405     # 상급 힘
+          - 11334     # 상급 민첩
           - 17539     # 상급 신비의 비약
           - 11474     # 암흑 마법 강화
           - 11390     # 신비의 비약
