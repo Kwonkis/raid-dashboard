@@ -120,7 +120,7 @@ def _fight_tables(wcl: WCL, code: str, fight_ids: list[int], per_request: int) -
 
 
 EVENT_KEYS = ("timestamp", "type", "fight", "sourceID", "targetID", "abilityGameID",
-              "extraAbilityGameID", "amount", "absorbed")
+              "extraAbilityGameID", "amount", "absorbed", "resourceChange", "waste")
 
 
 def _slim_tables(t: dict) -> dict:
@@ -156,6 +156,9 @@ def _slim_tables(t: dict) -> dict:
 def _slim_events(ev: dict) -> dict:
     out = {}
     for key, rows in ev.items():
+        if rows is None:              # 조회 실패 표시는 그대로 둔다
+            out[key] = None
+            continue
         slim = []
         for e in rows or []:
             s = {k: e[k] for k in EVENT_KEYS if k in e}
@@ -177,8 +180,22 @@ def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: d
     ev["combatant"] = wcl.events(code, fight_ids, end, "CombatantInfo")
     ev["interrupts"] = wcl.events(code, fight_ids, end, "Interrupts")
     ev["dispels"] = wcl.events(code, fight_ids, end, "Dispels")
+    # 물약·룬은 시전 기록으로도 남으므로(실제 로그에서 확인) 모든 규칙의 시전 기록을 기본으로 받는다.
     cast_ids = rule_ids(rules, "casts")
     ev["casts"] = wcl.events(code, fight_ids, end, "Casts", filter_expr=_id_filter(cast_ids, 'type = "cast"')) if cast_ids else []
+    # 보조 경로: 버프가 걸린 기록(분노·돌방패·주문 작렬 등), 자원(마나) 획득 기록(룬·마나 물약).
+    # 시전 기록과 비교해 큰 쪽을 사용 횟수로 쓴다. 보조 조회가 실패해도 시전 기록으로 판정한다.
+    for key, dtype, ids, extra in (
+            ("buff_uses", "Buffs", rule_ids(rules, "casts", "buff"), '(type = "applybuff" or type = "refreshbuff")'),
+            ("resources", "Resources", rule_ids(rules, "casts", "resource"), "")):
+        if not ids:
+            ev[key] = []
+            continue
+        try:
+            ev[key] = wcl.events(code, fight_ids, end, dtype, filter_expr=_id_filter(ids, extra))
+        except WCLError as e:
+            print(f"::warning::{code} {dtype} 기록 조회 실패 — 해당 물약 사용은 '미확인'으로 표시됩니다: {e}")
+            ev[key] = None
     avoid_ids = rule_ids(rules, "avoidable")
     ev["avoid"] = wcl.events(code, fight_ids, end, "DamageTaken", filter_expr=_id_filter(avoid_ids)) if avoid_ids else []
     kick_ids = rule_ids(rules, "must_interrupt")
@@ -235,9 +252,10 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
     for r in reports:
         path = C.RAW_DIR / f"{r['code']}.json"
         cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-        if cached and not refresh and cached.get("rules_hash") == h \
+        failed = cached and any(v is None for v in (cached.get("events") or {}).values())
+        if cached and not refresh and not failed and cached.get("rules_hash") == h \
                 and cached["base"].get("endTime") == r["endTime"]:
-            continue
+            continue                  # (조회에 실패한 항목이 있던 리포트는 다음 실행 때 다시 받는다)
         day = datetime.fromtimestamp(r["startTime"] / 1000).strftime("%m/%d")
         print(f"  수집: {day} {r['code']} {r.get('title')}")
         raw = fetch_report(wcl, cfg, rules, r["code"], None if refresh else cached)

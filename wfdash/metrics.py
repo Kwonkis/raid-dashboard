@@ -61,6 +61,9 @@ def _roles(pd) -> dict[int, tuple[str, str]]:
     return out
 
 
+POTION_KEY = "potion_use"     # 물약·룬 준수 여부를 담는 도핑 항목 키
+
+
 def _aura_id(a: dict):
     return a.get("ability") or a.get("abilityGameID") or a.get("guid")
 
@@ -121,6 +124,22 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         for e in ev.get("casts") or []:
             k = (fight_of(e), e.get("sourceID"), e.get("abilityGameID"))
             cast_cnt[k] = cast_cnt.get(k, 0) + 1
+        # 물약 사용을 읽는 세 가지 경로: 시전 기록 / 버프가 걸린 기록 / 자원(마나) 획득 기록
+        buff_cnt: dict[tuple, int] = {}
+        for e in ev.get("buff_uses") or []:
+            k = (fight_of(e), e.get("targetID"), e.get("abilityGameID"))
+            buff_cnt[k] = buff_cnt.get(k, 0) + 1
+        res_cnt: dict[tuple, int] = {}
+        for e in ev.get("resources") or []:
+            pid = e.get("targetID") if e.get("targetID") in actors else e.get("sourceID")
+            k = (fight_of(e), pid, e.get("abilityGameID"))
+            res_cnt[k] = res_cnt.get(k, 0) + 1
+        use_cnt = {"cast": cast_cnt, "buff": buff_cnt, "resource": res_cnt}
+        # 이 리포트를 받은 뒤 규칙(주문 ID)이 바뀌었거나 조회에 실패했으면 '0회'가 아니라 '미확인'으로 둔다
+        fresh = raw.get("rules_hash") in (C.rules_hash(rules), "demo")
+        have_src = {"cast": fresh and ev.get("casts") is not None,
+                    "buff": fresh and ev.get("buff_uses") is not None,
+                    "resource": fresh and ev.get("resources") is not None}
         avoid: dict[tuple, list] = {}
         for e in ev.get("avoid") or []:
             k = (fight_of(e), e.get("targetID"), e.get("abilityGameID"))
@@ -213,23 +232,51 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 r["death_by"] = d["ability"] if d else None
                 r["first_death"] = bool(d and d["order"] == 1)
                 # 도핑: True/False, 규칙 미설정이거나 정보가 없으면 None
-                cons = {}
+                cons, notes = {}, {}
                 have = auras.get((fid, pid))
                 for rule in rules["consumables"]:
                     if role not in rule["roles"]:
                         continue
                     if not rule["configured"] or have is None:
                         cons[rule["key"]] = None
+                    elif rule["groups"]:
+                        # 묶음별 개수로 판정 (예: 영약 1개 이상 또는 비약 2개 이상)
+                        got = {g["name"]: sum(1 for i in g["spell_ids"] if i in have) for g in rule["groups"]}
+                        oks = [got[g["name"]] >= g["need"] for g in rule["groups"]]
+                        cons[rule["key"]] = all(oks) if rule["match"] == "all" else any(oks)
+                        notes[rule["key"]] = " · ".join(f"{n} {c}" for n, c in got.items())
                     else:
                         cons[rule["key"]] = any(i in have for i in rule["spell_ids"])
                 r["cons"] = cons
+                r["cons_note"] = notes
                 uses = {}
                 for rule in rules["casts"]:
                     if role not in rule["roles"]:
                         continue
-                    uses[rule["key"]] = sum(cast_cnt.get((fid, pid, i), 0) for i in rule["spell_ids"]) \
-                        if rule["configured"] else None
+                    if rule["classes"] and r["cls"] not in rule["classes"]:
+                        continue                  # 이 직업이 쓸 수 없는 물약
+                    if rule["specs_exclude"] and r["spec"] in rule["specs_exclude"]:
+                        continue
+                    src = rule["source"] if rule["source"] in use_cnt else "cast"
+                    if not rule["configured"] or not (have_src["cast"] or have_src[src]):
+                        uses[rule["key"]] = None
+                        continue
+                    # 시전 기록과 보조 기록(버프/자원) 중 큰 쪽
+                    n = max(sum(use_cnt[s].get((fid, pid, i), 0) for i in rule["spell_ids"])
+                            for s in {"cast", src} if have_src[s])
+                    if src == "buff" and have is not None and any(i in have for i in rule["spell_ids"]):
+                        n += 1                    # 풀 직전에 마셔서 전투 시작 때 이미 걸려 있던 경우
+                    uses[rule["key"]] = n
                 r["uses"] = uses
+                # 물약·룬 준수: 처치한 전투에서, 본인 직업에 해당하는 물약·룬 중 하나라도 1회 이상
+                comp = [uses[x["key"]] for x in rules["casts"] if x["compliance"] and x["key"] in uses]
+                if kill and comp:
+                    if any((v or 0) > 0 for v in comp):
+                        cons[POTION_KEY] = True
+                    elif all(v is not None for v in comp):
+                        cons[POTION_KEY] = False
+                    else:
+                        cons[POTION_KEY] = None
                 hits, amount, detail = 0, 0, {}
                 for rule in rules["avoidable"]:
                     if not rule["configured"] or rule["encounter_id"] not in (0, enc):
@@ -249,9 +296,11 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
 
                 flags = []
                 if judge:
-                    if any(v is False for k, v in cons.items()
-                           if next(x for x in rules["consumables"] if x["key"] == k)["required"]):
+                    required = {x["key"] for x in rules["consumables"] if x["required"]}
+                    if any(v is False for k, v in cons.items() if k in required):
                         flags.append("도핑 누락")
+                    if cons.get(POTION_KEY) is False:
+                        flags.append("물약·룬 미사용")
                     lim = th["active_pct_min"].get(role)
                     if r["active"] is not None and lim and not r["died"] and r["active"] < lim:
                         flags.append("저활동")
@@ -298,6 +347,12 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                     "points": s.get("points"), "rank": s.get("rank"), "region_rank": s.get("regionRank"),
                     "server_rank": s.get("serverRank"), "best_avg": zr.get("bestPerformanceAverage")}
 
+    rules_out = {g: [{"key": r["key"], "label": r["label"], "configured": r["configured"],
+                      "required": r["required"]} for r in rules[g]] for g in rules}
+    if any(r["compliance"] and r["configured"] for r in rules["casts"]):
+        # 물약·룬 준수 여부는 도핑 항목처럼 ✓/✗ 로 보여 주고 준수율에 넣는다
+        rules_out["consumables"].append({"key": POTION_KEY, "label": "물약·룬 (처치)",
+                                         "configured": True, "required": True})
     dataset = {
         "meta": {
             "guild": cfg["guild"]["name"], "faction": cfg["guild"]["faction"],
@@ -310,8 +365,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         "encounters": sorted(encounters.values(), key=lambda e: e["first_seen"]),
         "players": sorted(players.values(), key=lambda p: (["tank", "healer", "dps"].index(p["role"]), p["name"])),
         "reports": reports_out, "fights": fights_out, "pf": pf_out, "deaths": deaths_out, "kicks": kicks_out,
-        "rules": {g: [{"key": r["key"], "label": r["label"], "configured": r["configured"],
-                       "required": r["required"]} for r in rules[g]] for g in rules},
+        "rules": rules_out,
         "rankings": {"guild": extras.get("guild") or {}, "players": allstars},
     }
     C.DATA_DIR.mkdir(parents=True, exist_ok=True)

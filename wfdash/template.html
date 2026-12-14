@@ -278,7 +278,7 @@ function consRate(rows){                         // 도핑 준수율: 설정된 
 }
 function goPlayer(name){ state.player = name; state.tab = "player"; render(); scrollTo(0,0); }
 const nameCell = p => h("td", null, h("span", {class:"name", onclick: e => { e.stopPropagation(); goPlayer(p.name); }}, p.name), h("span", {class:"cls"}, [p.cls, p.spec].filter(Boolean).join(" · ")));
-const consCell = v => v === null || v === undefined ? icon("na") : icon(v ? "good" : "bad");
+const consCell = (v, note) => v === null || v === undefined ? icon("na") : icon(v ? "good" : "bad", note);
 const flagChips = flags => flags.length ? flags.map(f => h("span", {class:"chip"}, "! " + f)) : "";
 
 /* ---------- 화면: 공대 현황 ---------- */
@@ -318,13 +318,15 @@ function viewRaid(){
 
   // 순위·올스타 (선택한 존)
   const gr = (DS.rankings.guild || {})[zid], stars = DS.rankings.players || {};
+  // 이 공격대에 우리 로그로 참여한 인원만 (다른 공격대에만 온 인원의 개인 기록이 섞이지 않게)
+  const inZone = new Set(DS.pf.filter(r => ENC[r.enc] && zoneOf(ENC[r.enc]) === zid).map(r => r.name));
   const starList = Object.entries(stars).map(([n, zs]) => ({name:n, ...(zs[zid] || {})}))
-    .filter(x => x.points != null || x.best_avg != null)
+    .filter(x => inZone.has(x.name) && (x.points != null || x.best_avg != null))
     .sort((a,b) => (b.points ?? -1) - (a.points ?? -1) || (b.best_avg ?? -1) - (a.best_avg ?? -1));
   const rankNum = p => p && p.number != null ? fmt(p.number) + "위" : "–";
   const noPoints = starList.length && starList.every(x => x.points == null);
   root.append(card(`길드 순위와 올스타 — ${zone.name}`,
-    "와우로그 랭킹 기준" + (noPoints ? ". 이 공격대는 올스타 점수가 아직 집계되지 않아 최고 파스 평균만 표시합니다" : ""),
+    "우리 로그에 이 공격대로 참여한 인원만 표시. 점수는 와우로그의 캐릭터별 기록이라 다른 공대에서 올린 로그도 반영됩니다" + (noPoints ? ". 이 공격대는 올스타 점수가 아직 집계되지 않아 최고 파스 평균만 표시합니다" : ""),
     gr || starList.length
       ? h("div", null,
           h("div", {class:"stats"}, [["세계", gr && gr.worldRank], ["지역", gr && gr.regionRank], ["서버", gr && gr.serverRank]]
@@ -430,8 +432,8 @@ function viewBoss(){
       h("span", null, h("i", {class:"bar", style:{width:Math.round(v/mx*56)+"px"}}), fmt(v)),
       fmt1(r.idx), ...(PARSE ? [r.parse == null ? "–" : fmt(r.parse)] : []), r.active == null ? "–" : fmt(r.active)+"%",
       r.died ? `${mmss(r.death_t)} · ${r.death_by}` : "",
-      ...cons.map(c => c.key in r.cons ? consCell(r.cons[c.key]) : ""),
-      ...casts.map(c => c.key in r.uses ? (r.uses[c.key] == null ? "미설정" : fmt(r.uses[c.key])) : ""),
+      ...cons.map(c => c.key in r.cons ? consCell(r.cons[c.key], (r.cons_note || {})[c.key]) : ""),
+      ...casts.map(c => c.key in r.uses ? (r.uses[c.key] == null ? (c.configured ? "미확인" : "미설정") : fmt(r.uses[c.key])) : ""),
       r.avoid_hits == null ? "미설정" : (r.avoid_hits ? `${r.avoid_hits}회` : "0"), fmt(r.kicks), fmt(r.dispels), h("span", null, flagChips(r.flags))]});
   }
   const lab = `${WL[sel.week]} · ${sel.kill ? "처치" : "남은 체력 " + fmt1(sel.left) + "%"} · ${mmss(sel.dur)}`;

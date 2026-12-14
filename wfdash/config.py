@@ -90,6 +90,12 @@ def normalize_rules(raw: dict | None) -> dict:
         items = []
         for r in (raw or {}).get(group) or []:
             ids = [int(x) for x in (r.get("spell_ids") or [])]
+            # 묶음별 기준 (예: 영약 1개 또는 비약 2개 이상)
+            groups = []
+            for gname, g in (r.get("groups") or {}).items():
+                gids = [int(x) for x in ((g or {}).get("spell_ids") or [])]
+                groups.append({"name": str(gname), "spell_ids": gids, "need": int((g or {}).get("need") or 1)})
+                ids.extend(i for i in gids if i not in ids)
             items.append({
                 "key": str(r.get("key")),
                 "label": str(r.get("label") or r.get("key")),
@@ -99,16 +105,26 @@ def normalize_rules(raw: dict | None) -> dict:
                 "category": r.get("category") or "",
                 "required": bool(r.get("required", group == "consumables")),
                 "configured": bool(ids),
+                "groups": groups,
+                "match": "all" if str(r.get("match") or "any").lower() == "all" else "any",
+                # 사용 여부를 어디서 읽는가: cast(시전 기록) / buff(버프가 걸린 기록) / resource(자원 획득 기록)
+                "source": str(r.get("source") or "cast").lower(),
+                "classes": [str(c) for c in (r.get("classes") or [])],
+                "specs_exclude": [str(c) for c in (r.get("specs_exclude") or [])],
+                "compliance": bool(r.get("compliance", False)),
             })
         rules[group] = items
     return rules
 
 
-def rule_ids(rules: dict, group: str) -> list[int]:
-    return sorted({i for r in rules.get(group, []) for i in r["spell_ids"]})
+def rule_ids(rules: dict, group: str, source: str | None = None) -> list[int]:
+    return sorted({i for r in rules.get(group, []) for i in r["spell_ids"]
+                   if source is None or r.get("source", "cast") == source})
 
 
 def rules_hash(rules: dict) -> str:
     """수집에 영향을 주는 주문 ID 묶음의 지문. 바뀌면 이벤트를 다시 받아야 한다."""
-    key = {g: rule_ids(rules, g) for g in ("casts", "avoidable", "must_interrupt")}
+    key = {g: rule_ids(rules, g) for g in ("avoidable", "must_interrupt")}
+    key.update({"casts": rule_ids(rules, "casts"), "buffs": rule_ids(rules, "casts", "buff"),
+                "resources": rule_ids(rules, "casts", "resource")})
     return hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:12]
