@@ -74,6 +74,14 @@ tr.sel td{background:var(--wash)}
 .scale i{display:inline-block;width:22px;height:10px}
 svg text{fill:var(--ink2);font-size:11px;font-family:inherit}
 svg .val{fill:var(--ink);font-size:11px;font-weight:600}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{appearance:none;border:1px solid var(--axis);background:var(--surface);color:var(--ink2);font:inherit;border-radius:8px;padding:6px 12px;cursor:pointer;display:flex;gap:8px;align-items:baseline}
+.seg button[aria-pressed=true]{color:var(--ink);border-color:var(--series);background:var(--wash);font-weight:600}
+.seg button small{font-size:12px;font-weight:400;color:var(--ink2)}
+.stats{display:flex;flex-wrap:wrap;gap:8px 32px;margin:2px 0 12px}
+.stats div{display:flex;flex-direction:column}
+.stats .k{color:var(--ink2);font-size:12px}
+.stats .v{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
 .tog{appearance:none;border:1px solid var(--axis);background:none;color:var(--ink2);font:inherit;font-size:12px;border-radius:6px;padding:2px 8px;cursor:pointer;float:right}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface);padding:6px 9px;border-radius:6px;font-size:12px;line-height:1.45;max-width:260px;z-index:9;display:none;white-space:pre-line}
 #tip strong{font-size:13px}
@@ -241,7 +249,19 @@ const ENC = Object.fromEntries(DS.encounters.map(e => [e.id, e]));
 const MINF = DS.meta.thresholds.min_fight_seconds, PARSE = DS.meta.parses;
 const FDUR = Object.fromEntries(DS.fights.map(f => [f.report+"#"+f.fight, f.dur]));
 const judged = r => FDUR[r.report+"#"+r.fight] >= MINF;
-const state = {tab:"raid", week:LATEST, enc:null, fight:null, player:null, metric:"idx"};
+/* 존(공격대) 목록. 와우로그가 영문으로 주는 이름은 한글로 바꿔 보여 주고, 본 공격대가 먼저 오게 정렬 */
+const ZONE_KO = {3002:"하이잘 정상", 3005:"하이잘 정상", 3003:"지하 심굴", 3006:"지하 심굴", 3001:"오닉시아", 3004:"오닉시아", 3000:"던전", 0:"기타"};
+const ZONE_ORDER = [3002, 3005, 3003, 3006, 3001, 3004, 3000];
+const zoneOf = e => e.zone_id ?? 0;
+const ZONES = (() => {
+  const m = new Map();
+  for (const e of DS.encounters) if (!m.has(zoneOf(e))) m.set(zoneOf(e), e.zone);
+  for (const z of Object.keys(DS.rankings.guild || {})) if (!m.has(+z)) m.set(+z, null);
+  const pos = id => { const i = ZONE_ORDER.indexOf(id); return i < 0 ? 99 : i; };
+  return [...m].map(([id, name]) => ({id, name: (DS.meta.zone_labels || {})[id] || ZONE_KO[id] || name || "존 " + id}))
+    .sort((a, b) => pos(a.id) - pos(b.id) || a.id - b.id);
+})();
+const state = {tab:"raid", week:LATEST, enc:null, fight:null, player:null, metric:"idx", zone: ZONES.length ? ZONES[0].id : null};
 const pfBy = (pred) => DS.pf.filter(pred);
 function weekStat(name, wk, metric){
   const rows = pfBy(r => r.name === name && r.week === wk);
@@ -286,20 +306,37 @@ function viewRaid(){
     tile("딜러 활동시간 (처치)", act(wk) == null ? "–" : fmt1(act(wk)) + "%", prev ? d(act(wk), act(prev), "%p") : null));
   root.append(h("div", {class:"grid heroRow"}, hero, tiles));
 
-  // 순위·올스타
-  const gr = DS.rankings.guild, stars = DS.rankings.players;
-  const rankRows = [];
-  for (const [z, p] of Object.entries(gr)) rankRows.push(`존 ${z}: 세계 ${p.worldRank?.number ?? "–"}위 · 지역 ${p.regionRank?.number ?? "–"}위 · 서버 ${p.serverRank?.number ?? "–"}위`);
-  const starList = Object.entries(stars).map(([n, zs]) => ({name:n, ...Object.values(zs)[0]})).filter(x => x.points != null).sort((a,b) => b.points-a.points);
-  root.append(card("길드 순위와 올스타", "와우로그 랭킹 기준",
-    rankRows.length || starList.length
-      ? h("div", null, rankRows.map(t => h("div", null, t)), starList.length ? dataTable(
-          [{label:"캐릭터"},{label:"올스타 점수",cls:"num"},{label:"전체 순위",cls:"num"},{label:"서버 순위",cls:"num"},{label:"최고 파스 평균",cls:"num"}],
-          starList.map(x => ({cells:[x.name, fmt1(x.points), fmt(x.rank), fmt(x.server_rank), fmt1(x.best_avg)]}))) : null)
+  // 존 선택 — 아래 두 카드(길드 순위·올스타, 네임드 진행)를 공격대별로 나눠 본다
+  if (!ZONES.some(z => z.id === state.zone)) state.zone = ZONES.length ? ZONES[0].id : null;
+  const zid = state.zone, zone = ZONES.find(z => z.id === zid) || {id: null, name: "전체"};
+  const encIn = id => DS.encounters.filter(e => zoneOf(e) === id);
+  if (ZONES.length > 1) root.append(h("div", {class:"seg", role:"group", "aria-label":"공격대 선택"}, ZONES.map(z => {
+    const es = encIn(z.id), k = es.filter(e => killed.has(e.id)).length;
+    return h("button", {"aria-pressed": String(z.id === zid), onclick: () => { state.zone = z.id; render(); }},
+      z.name, es.length ? h("small", null, `처치 ${k}/${es.length}`) : null);
+  })));
+
+  // 순위·올스타 (선택한 존)
+  const gr = (DS.rankings.guild || {})[zid], stars = DS.rankings.players || {};
+  const starList = Object.entries(stars).map(([n, zs]) => ({name:n, ...(zs[zid] || {})}))
+    .filter(x => x.points != null || x.best_avg != null)
+    .sort((a,b) => (b.points ?? -1) - (a.points ?? -1) || (b.best_avg ?? -1) - (a.best_avg ?? -1));
+  const rankNum = p => p && p.number != null ? fmt(p.number) + "위" : "–";
+  const noPoints = starList.length && starList.every(x => x.points == null);
+  root.append(card(`길드 순위와 올스타 — ${zone.name}`,
+    "와우로그 랭킹 기준" + (noPoints ? ". 이 공격대는 올스타 점수가 아직 집계되지 않아 최고 파스 평균만 표시합니다" : ""),
+    gr || starList.length
+      ? h("div", null,
+          h("div", {class:"stats"}, [["세계", gr && gr.worldRank], ["지역", gr && gr.regionRank], ["서버", gr && gr.serverRank]]
+            .map(([k, p]) => h("div", null, h("span", {class:"k"}, `길드 ${k} 순위`), h("span", {class:"v"}, rankNum(p))))),
+          starList.length ? dataTable(
+            [{label:"캐릭터"},{label:"올스타 점수",cls:"num"},{label:"전체 순위",cls:"num"},{label:"서버 순위",cls:"num"},{label:"최고 파스 평균",cls:"num"}],
+            starList.map(x => ({cells:[x.name, fmt1(x.points), fmt(x.rank), fmt(x.server_rank), fmt1(x.best_avg)]})))
+            : h("div", {class:"empty"}, "이 공격대의 올스타 기록이 아직 없습니다."))
       : h("div", {class:"empty"}, "와우로그에서 이 공격대의 랭킹이 아직 제공되지 않습니다. 열리면 수집 시 자동으로 채워집니다. 그동안은 '공대 내 지수'로 비교합니다.")));
 
-  // 네임드 진행
-  const rows = DS.encounters.map(e => {
+  // 네임드 진행 (선택한 존)
+  const rows = encIn(zid).map(e => {
     const fs = DS.fights.filter(f => f.enc === e.id), ks = fs.filter(f => f.kill), ws = fs.filter(f => !f.kill);
     const first = ks.length ? WL[ks.map(f => f.week).sort()[0]] : "–";
     const best = ws.length ? Math.min(...ws.map(f => f.left ?? 100)) : null;
@@ -308,8 +345,9 @@ function viewRaid(){
       ks.length ? mmss(Math.min(...ks.map(f => f.dur))) : "–",
       ks.length ? "–" : h("span", {style:{display:"flex", alignItems:"center", gap:"8px"}}, h("span", {class:"meter", style:{flex:"1"}}, h("i", {style:{width:(100-(best??100))+"%"}})), `남은 체력 ${fmt1(best)}%`)]};
   });
-  root.append(card("네임드 진행", "행을 누르면 네임드별 화면으로 이동합니다",
-    dataTable([{label:"네임드"},{label:"상태"},{label:"첫 처치"},{label:"처치",cls:"num"},{label:"총 트라이",cls:"num"},{label:"최단 처치",cls:"num"},{label:"최고 진행(미처치)"}], rows)));
+  root.append(card(`네임드 진행 — ${zone.name}`, "행을 누르면 네임드별 화면으로 이동합니다",
+    rows.length ? dataTable([{label:"네임드"},{label:"상태"},{label:"첫 처치"},{label:"처치",cls:"num"},{label:"총 트라이",cls:"num"},{label:"최단 처치",cls:"num"},{label:"최고 진행(미처치)"}], rows)
+      : h("div", {class:"empty"}, "이 공격대에서 수집된 전투가 없습니다.")));
 
   const wp = WEEKS.map(w => ({label:w.label, value:wipes(w.key)}));
   const dp = WEEKS.map(w => ({label:w.label, value:avg(fW(w.key).filter(f => f.kill).map(f => f.raid_dps))}));
