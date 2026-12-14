@@ -2,12 +2,39 @@
 #   python -m wfdash spells <리포트코드>   ← 후보 주문 ID와 이름을 뽑아 줍니다.
 # spell_ids 가 비어 있는 규칙은 대시보드에서 '규칙 미설정'으로 표시되고 판정에 쓰이지 않습니다.
 
-# 전투 시작 시점에 걸려 있어야 하는 버프 (하나라도 있으면 충족)
+# 전투 시작 시점에 걸려 있어야 하는 버프
+#  - spell_ids 만 적으면: 그중 하나라도 있으면 충족
+#  - groups 를 적으면: 묶음마다 걸려 있는 개수를 세어 need 이상인지 본다
+#      match: any → 묶음 하나만 채워도 충족 (영약 1개 "또는" 비약 2개)
+#      match: all → 모든 묶음을 채워야 충족 (영약 1개 "그리고" 비약 2개)
 consumables:
   - key: flask
-    label: 영약
-    spell_ids: []
+    label: 영약·비약
     roles: [tank, healer, dps]
+    match: any
+    groups:
+      영약:
+        need: 1
+        spell_ids:
+          - 17626     # 티탄의 영약
+          - 17627     # 순수한 지혜
+          - 17628     # 강력한 마력
+          - 1293741   # 자연의 공격성 영약
+      비약:
+        need: 2
+        spell_ids:
+          - 17538     # 살쾡이의 비약
+          - 17038     # 눈사태일족 화주
+          - 11405     # 상급 힘
+          - 17539     # 상급 신비의 비약
+          - 11474     # 암흑 마법 강화
+          - 11390     # 신비의 비약
+          - 11348     # 상급 방어
+          - 1250926   # 상급 성직자의 비약
+          - 3223      # 트롤의 피 비약
+          - 1250948   # 상급 마법사의 피 비약
+          - 1250972   # 자연 강화의 비약
+          - 1250940   # 올빼미의 비약
   - key: food
     label: 음식
     spell_ids: []
@@ -17,14 +44,55 @@ consumables:
     spell_ids: []
     roles: [tank, dps]
 
-# 전투 중 사용했는지 보는 주문 (required: true 이면 0회일 때 표시)
+# 전투 중 사용했는지 보는 물약·기술
+#  source: 사용 여부를 어디서 읽는가
+#      buff     → 버프가 걸린 기록 (전투 시작 때 이미 걸려 있던 것도 1회로 침)
+#      resource → 자원(마나) 획득 기록 (획득 1건 = 사용 1회)
+#      cast     → 시전 기록 (기본값)
+#  classes / specs_exclude: 이 물약을 쓸 수 있는 직업, 제외할 특성 (비우면 제한 없음)
+#  compliance: true → '물약·룬 (처치)' 판정에 포함.
+#      처치한 전투에서 본인에게 해당하는 항목 중 하나라도 1회 이상 쓰면 충족.
+#      해당 항목이 하나도 없는 직업(도적 등)은 판정하지 않음.
 casts:
-  - key: potion
-    label: 전투 물약
+  - key: rage_potion
+    label: 분노 물약
     category: potion
-    spell_ids: []
-    roles: [dps, healer]
-    required: true
+    source: buff
+    spell_ids:
+      - 17528     # 강력한 분노
+    classes: [Warrior]
+    roles: [tank, dps]
+    compliance: true
+  - key: stoneshield
+    label: 돌방패 물약
+    category: potion
+    source: buff
+    spell_ids:
+      - 17540     # 상급 돌방패 물약
+    roles: [tank]
+    compliance: true
+  - key: spell_potion
+    label: 주문 작렬 물약
+    category: potion
+    source: buff
+    spell_ids:
+      - 1251932   # 일급 주문 작렬 물약
+    classes: [Mage, Warlock, Priest, Druid, Shaman]
+    specs_exclude: [Feral, Guardian, Enhancement]
+    roles: [dps]
+    compliance: true
+  - key: rune_mana
+    label: 룬·마나 물약
+    category: potion
+    source: resource
+    spell_ids:
+      - 27869     # 암흑의 룬
+      - 16666     # 악마의 룬
+      - 17531     # 마나 회복 (마나 물약)
+    classes: [Mage, Warlock, Priest, Druid, Shaman, Paladin]
+    specs_exclude: [Feral, Guardian, Enhancement, Retribution, Protection]
+    roles: [healer, dps]
+    compliance: true
   - key: healthstone
     label: 생명석·치유 물약
     category: defensive
