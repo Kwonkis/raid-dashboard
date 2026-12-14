@@ -232,7 +232,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 r["death_by"] = d["ability"] if d else None
                 r["first_death"] = bool(d and d["order"] == 1)
                 # 도핑: True/False, 규칙 미설정이거나 정보가 없으면 None
-                cons, notes = {}, {}
+                cons, notes, counts = {}, {}, {}
                 have = auras.get((fid, pid))
                 for rule in rules["consumables"]:
                     if role not in rule["roles"]:
@@ -247,10 +247,12 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                         oks = [got[g["name"]] >= g["need"] for g in rule["groups"]]
                         cons[rule["key"]] = all(oks) if rule["match"] == "all" else any(oks)
                         notes[rule["key"]] = " · ".join(f"{n} {c}" for n, c in got.items())
+                        counts[rule["key"]] = got     # 묶음별 개수(준비도 탭의 평균 개수 표시용)
                     else:
                         cons[rule["key"]] = any(i in have for i in rule["spell_ids"])
                 r["cons"] = cons
                 r["cons_note"] = notes
+                r["cons_cnt"] = counts
                 uses = {}
                 for rule in rules["casts"]:
                     if role not in rule["roles"]:

@@ -501,13 +501,17 @@ function viewCheck(){
     const rows = pfBy(r => r.name === p.name && inW(r) && judged(r));
     if (!rows.length) continue;
     if (p.role !== role){ role = p.role; body.push({group: ROLE[role]}); }
-    const cc = c => { const v = rows.map(r => r.cons[c.key]).filter(x => x !== undefined); if (!v.length) return ""; if (v.every(x => x === null)) return icon("na"); const k = v.filter(x => x !== null); return frac(k.filter(Boolean).length, k.length); };
+    // 묶음 기준 항목(영약·비약)은 충족 횟수 옆에 판정된 전투의 평균 개수를 함께 보여 준다. 예: ✗ 0/3 · 비약 1개
+    const cavg = c => { const cs = rows.map(r => (r.cons_cnt || {})[c.key]).filter(Boolean); if (!cs.length) return null;
+      const parts = Object.keys(cs[0]).map(n => [n, avg(cs.map(x => x[n]))]).filter(([, a]) => a > 0).map(([n, a]) => `${n} ${fmt1(a)}개`);
+      return h("span", {class:"cls"}, "· " + (parts.length ? parts.join(" · ") : "없음")); };
+    const cc = c => { const v = rows.map(r => r.cons[c.key]).filter(x => x !== undefined); if (!v.length) return ""; if (v.every(x => x === null)) return icon("na"); const k = v.filter(x => x !== null); return [frac(k.filter(Boolean).length, k.length), cavg(c)]; };
     const uc = c => { const v = rows.map(r => r.uses[c.key]).filter(x => x !== undefined); if (!v.length) return ""; if (v.every(x => x === null)) return icon("na"); return frac(v.filter(x => x > 0).length, v.length); };
     const av = rows[0].avoid_hits == null ? "미설정" : fmt(sum(rows.map(r => r.avoid_hits)));
     const cnt = f => rows.filter(r => r.flags.includes(f)).length;
     body.push({cells:[nameCell(p), fmt(rows.length), ...cons.map(cc), ...casts.map(uc), av, fmt(rows.filter(r => r.died).length), fmt(cnt("이른 사망")), fmt(cnt("저활동")), fmt(sum(rows.map(r => r.kicks))), fmt(sum(rows.map(r => r.dispels)))]});
   }
-  const note = `전투 ${th.min_fight_seconds}초 이상 트라이만 집계. ✓ 전부 충족 · ! 80% 이상 · ✗ 80% 미만 · – 규칙 미설정. 저활동 기준: 딜러 ${th.active_pct_min.dps}% · 힐러 ${th.active_pct_min.healer}% · 탱커 ${th.active_pct_min.tank}% 미만. 이른 사망: 전투 앞 ${th.early_death_pct}% 안에 사망`;
+  const note = `(처치) 항목은 처치한 전투만 판정하며, 충족 횟수 뒤의 숫자는 그 전투들에서 걸려 있던 평균 개수입니다. 전투 ${th.min_fight_seconds}초 이상 트라이만 집계. ✓ 전부 충족 · ! 80% 이상 · ✗ 80% 미만 · – 규칙 미설정. 저활동 기준: 딜러 ${th.active_pct_min.dps}% · 힐러 ${th.active_pct_min.healer}% · 탱커 ${th.active_pct_min.tank}% 미만. 이른 사망: 전투 앞 ${th.early_death_pct}% 안에 사망`;
   return h("div", {class:"grid"}, card("준비도와 실수 — " + (wk === "all" ? "전체 기간" : WL[wk]), note, body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
 }
 
