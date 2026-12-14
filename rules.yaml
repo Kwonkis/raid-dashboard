@@ -130,6 +130,7 @@ must_interrupt:
 #      radius     : 폭발 반경(미터). 대상 외 피해자가 이 반경 안에 있던 대상자를 원인으로 봅니다.
 #  디버프가 없는 사람이 그 피해를 입으면 '실수가 난 폭발'로 봅니다.
 #  누구의 실수인지는 근거(위치·피해 출처)가 있을 때만 이름을 붙이고, 없으면 '특정 불가'로 남깁니다.
+#  type: dispel_out → 걸린 사람이 본진에서 빠진 뒤 해제받아야 하는 기믹 (radius, min_near 로 기준 조정)
 #  type: scout → 규칙을 만들기 전 자료 수집용. 그 네임드의 디버프·받은 피해·위치 기록을 통째로 받아 둡니다.
 #      (기록이 커서 규칙을 확정한 뒤에는 지웁니다. 화면에는 표시되지 않습니다)
 mechanics:
@@ -141,7 +142,12 @@ mechanics:
     debuff_ids: [1250387]
     damage_ids: [1250396]
     radius: 10                # 12/10 로그 실측: 대상 외 피해자는 모두 대상자 10m 안(최대 9.9m), 그 밖은 15m 이상
-  - key: decay_scout
-    label: (자료 수집) 부패한 고대정령
-    encounter_id: 3344        # Ancient of Decay
-    type: scout
+  - key: mycosis
+    label: 진균증            # 화면에 보일 이름. 인게임 한글 이름으로 바꿔도 됩니다
+    encounter_id: 3344        # Ancient of Decay (부패한 고대정령)
+    type: dispel_out          # 걸린 사람이 본진에서 빠진 뒤 해제받아야 하는 기믹
+    mistake: 본진에서 풀림
+    debuff_ids: [1258971]
+    damage_ids: [1258971]     # 걸린 사람에게 1초마다 들어오는 피해 — 그 기록의 위치로 걸린 사람 자리를 안다
+    radius: 8                 # 해제 순간 이 거리(미터) 안에
+    min_near: 3               # 디버프 없는 공대원이 이 인원 이상 있었으면 '본진에서 풀림'
