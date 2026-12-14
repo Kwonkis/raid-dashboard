@@ -122,3 +122,18 @@ must_interrupt:
     label: (예시) 차단 대상 주문
     encounter_id: 0
     spell_ids: []
+
+# 기믹 수행 (네임드별). '실수' 탭에 누가 무엇을 안 했는지로 표시됩니다.
+#  type: carry_out → 디버프에 걸린 사람이 무리에서 빠져야 하는 기믹
+#      debuff_ids : 대상자에게 걸리는 디버프
+#      damage_ids : 그 디버프가 터질 때 들어오는 피해
+#  디버프가 없는 사람이 그 피해를 입으면 '실수가 난 폭발'로 봅니다.
+#  누구의 실수인지는 근거(피해 출처·위치)가 있을 때만 이름을 붙이고, 없으면 '특정 불가'로 남깁니다.
+mechanics:
+  - key: celestial_wrath
+    label: 천상의 격노
+    encounter_id: 3337        # 정상 수호자 반달라르
+    type: carry_out
+    mistake: 안 빠짐
+    debuff_ids: [1250387]
+    damage_ids: [1250396]
