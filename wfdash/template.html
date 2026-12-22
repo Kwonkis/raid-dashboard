@@ -288,19 +288,37 @@ const flagChips = flags => flags.length ? flags.map(f => h("span", {class:"chip"
 function viewRaid(){
   const root = h("div", {class:"grid"});
   if (!DS.fights.length){ root.append(h("div", {class:"card empty"}, "아직 수집된 전투가 없습니다. 레이드 후 수집을 실행하면 채워집니다.")); return root; }
-  const wk = LATEST, prev = WEEKS.length > 1 ? WEEKS[WEEKS.length-2].key : null;
-  const fW = w => DS.fights.filter(f => f.week === w);
-  const killed = new Set(DS.fights.filter(f => f.kill).map(f => f.enc));
+  // 존 선택 — 이 화면의 모든 숫자(상단 요약, 순위·올스타, 네임드 진행, 주차별 그래프)를 공격대별로 나눠 본다
+  if (!ZONES.some(z => z.id === state.zone)) state.zone = ZONES.length ? ZONES[0].id : null;
+  const zid = state.zone, zone = ZONES.find(z => z.id === zid) || {id: null, name: "전체"};
+  const encIn = id => DS.encounters.filter(e => zoneOf(e) === id);
+  const zEnc = new Set(encIn(zid).map(e => e.id));
+  const zFights = DS.fights.filter(f => zEnc.has(f.enc));
+  const killedAll = new Set(DS.fights.filter(f => f.kill).map(f => f.enc));
+  if (ZONES.length > 1) root.append(h("div", {class:"seg", role:"group", "aria-label":"공격대 선택"}, ZONES.map(z => {
+    const es = encIn(z.id), k = es.filter(e => killedAll.has(e.id)).length;
+    return h("button", {"aria-pressed": String(z.id === zid), onclick: () => { state.zone = z.id; render(); }},
+      z.name, es.length ? h("small", null, `처치 ${k}/${es.length}`) : null);
+  })));
+
+  // 상단 요약 — 선택한 공격대의 전투만. '이번 주'는 이 공격대를 마지막으로 간 주, 비교 대상은 그 전에 간 주
+  const zWeeks = WEEKS.filter(w => zFights.some(f => f.week === w.key));
+  const wk = zWeeks.length ? zWeeks[zWeeks.length-1].key : LATEST, prev = zWeeks.length > 1 ? zWeeks[zWeeks.length-2].key : null;
+  const fW = w => zFights.filter(f => f.week === w);
+  const pW = (w, f) => pfBy(r => r.week === w && zEnc.has(r.enc) && (!f || f(r)));
+  const killed = new Set(zFights.filter(f => f.kill).map(f => f.enc));
   const killedW = new Set(fW(wk).filter(f => f.kill).map(f => f.enc));
   const wipes = w => fW(w).filter(f => !f.kill).length;
   const deaths = w => sum(fW(w).map(f => f.deaths));
-  const cr = w => consRate(pfBy(r => r.week === w));
-  const act = w => avg(pfBy(r => r.week === w && r.kill && r.role === "dps").map(r => r.active));
-  const d = (a, b, unit) => { if (b == null || a == null) return null; const v = Math.round((a-b)*10)/10; return v === 0 ? "지난주와 같음" : `지난주 대비 ${v > 0 ? "+" : ""}${fmt1(v)}${unit}`; };
-  const hero = h("div", {class:"card tile hero"}, h("div", {class:"label"}, `${WL[wk]} 처치 네임드`),
-    h("div", {class:"value"}, `${killedW.size} / ${DS.encounters.length}`),
-    h("div", {class:"meter", style:{margin:"8px 0 4px"}}, h("i", {style:{width:(killedW.size/DS.encounters.length*100)+"%"}})),
-    h("div", {class:"delta"}, `누적 처치 ${killed.size} / ${DS.encounters.length} (로그에 등장한 네임드 기준)`));
+  const cr = w => consRate(pW(w));
+  const act = w => avg(pW(w, r => r.kill && r.role === "dps").map(r => r.active));
+  const pl = prev ? `${WL[prev]} 대비` : "";
+  const d = (a, b, unit) => { if (b == null || a == null) return null; const v = Math.round((a-b)*10)/10; return v === 0 ? `${WL[prev]}와 같음` : `${pl} ${v > 0 ? "+" : ""}${fmt1(v)}${unit}`; };
+  const nEnc = zEnc.size || 1;
+  const hero = h("div", {class:"card tile hero"}, h("div", {class:"label"}, `${zone.name} · ${WL[wk]} 처치 네임드`),
+    h("div", {class:"value"}, `${killedW.size} / ${zEnc.size}`),
+    h("div", {class:"meter", style:{margin:"8px 0 4px"}}, h("i", {style:{width:(killedW.size/nEnc*100)+"%"}})),
+    h("div", {class:"delta"}, `누적 처치 ${killed.size} / ${zEnc.size} (로그에 등장한 네임드 기준)`));
   const c = cr(wk);
   const tiles = h("div", {class:"grid tiles"},
     tile("전멸 횟수", fmt(wipes(wk)), prev ? d(wipes(wk), wipes(prev), "회") : null),
@@ -308,16 +326,6 @@ function viewRaid(){
     tile("도핑 준수율", c == null ? "미설정" : fmt1(c) + "%", c != null && prev ? d(c, cr(prev), "%p") : (c == null ? "rules.yaml 에 주문 ID 필요" : null)),
     tile("딜러 활동시간 (처치)", act(wk) == null ? "–" : fmt1(act(wk)) + "%", prev ? d(act(wk), act(prev), "%p") : null));
   root.append(h("div", {class:"grid heroRow"}, hero, tiles));
-
-  // 존 선택 — 아래 두 카드(길드 순위·올스타, 네임드 진행)를 공격대별로 나눠 본다
-  if (!ZONES.some(z => z.id === state.zone)) state.zone = ZONES.length ? ZONES[0].id : null;
-  const zid = state.zone, zone = ZONES.find(z => z.id === zid) || {id: null, name: "전체"};
-  const encIn = id => DS.encounters.filter(e => zoneOf(e) === id);
-  if (ZONES.length > 1) root.append(h("div", {class:"seg", role:"group", "aria-label":"공격대 선택"}, ZONES.map(z => {
-    const es = encIn(z.id), k = es.filter(e => killed.has(e.id)).length;
-    return h("button", {"aria-pressed": String(z.id === zid), onclick: () => { state.zone = z.id; render(); }},
-      z.name, es.length ? h("small", null, `처치 ${k}/${es.length}`) : null);
-  })));
 
   // 순위·올스타 (선택한 존)
   const gr = (DS.rankings.guild || {})[zid], stars = DS.rankings.players || {};
@@ -354,11 +362,11 @@ function viewRaid(){
     rows.length ? dataTable([{label:"네임드"},{label:"상태"},{label:"첫 처치"},{label:"처치",cls:"num"},{label:"총 트라이",cls:"num"},{label:"최단 처치",cls:"num"},{label:"최고 진행(미처치)"}], rows)
       : h("div", {class:"empty"}, "이 공격대에서 수집된 전투가 없습니다.")));
 
-  const wp = WEEKS.map(w => ({label:w.label, value:wipes(w.key)}));
-  const dp = WEEKS.map(w => ({label:w.label, value:avg(fW(w.key).filter(f => f.kill).map(f => f.raid_dps))}));
+  const wp = zWeeks.map(w => ({label:w.label, value:wipes(w.key)}));
+  const dp = zWeeks.map(w => ({label:w.label, value:avg(fW(w.key).filter(f => f.kill).map(f => f.raid_dps))}));
   root.append(h("div", {class:"grid g2"},
-    chartCard("주차별 전멸 횟수", "네임드 트라이 중 처치하지 못한 횟수", columnChart(wp, "회"), [{label:"주차"},{label:"전멸",cls:"num"}], wp.map(p => [p.label, fmt(p.value)])),
-    chartCard("주차별 공대 DPS", "처치한 전투의 공대 전체 DPS 평균", lineChart(dp, " DPS"), [{label:"주차"},{label:"공대 DPS",cls:"num"}], dp.map(p => [p.label, fmt(p.value)]))));
+    chartCard(`주차별 전멸 횟수 — ${zone.name}`, "네임드 트라이 중 처치하지 못한 횟수", columnChart(wp, "회"), [{label:"주차"},{label:"전멸",cls:"num"}], wp.map(p => [p.label, fmt(p.value)])),
+    chartCard(`주차별 공대 DPS — ${zone.name}`, "처치한 전투의 공대 전체 DPS 평균", lineChart(dp, " DPS"), [{label:"주차"},{label:"공대 DPS",cls:"num"}], dp.map(p => [p.label, fmt(p.value)]))));
   return root;
 }
 

@@ -62,6 +62,25 @@ def _roles(pd) -> dict[int, tuple[str, str]]:
     return out
 
 
+# 네임드가 실제로 속한 공격대. 리포트에 붙은 공격대 이름만 믿으면, 하이잘 로그에 섞여 올라온
+# 지하 심굴 네임드나 던전 전투가 하이잘로 집계된다(와우로그 --list-zones 기준 목록).
+ZONE_ENCOUNTERS = {
+    3002: ("Hyjal Summit", set(range(3337, 3350))),
+    3003: ("Barrow Deeps", {3483, 3484, 3485, 3486, 3487, 3489, 3490, 3491}),
+}
+
+
+def encounter_zone(enc: int, report_zone: dict) -> tuple:
+    """네임드 ID → (공격대 ID, 이름). 목록에 있으면 그 공격대, 목록을 아는 공격대의 리포트인데
+    목록에 없는 전투(던전 등)는 '기타', 목록을 모르는 공격대는 리포트에 적힌 공격대를 따른다."""
+    for zid, (name, ids) in ZONE_ENCOUNTERS.items():
+        if enc in ids:
+            return zid, name
+    if report_zone.get("id") in ZONE_ENCOUNTERS:
+        return 0, "기타"
+    return report_zone.get("id"), report_zone.get("name")
+
+
 POTION_KEY = "potion_use"     # 물약·룬 준수 여부를 담는 도핑 항목 키
 
 
@@ -337,8 +356,9 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             dur = max((f["endTime"] - f["startTime"]) / 1000.0, 1.0)
             kill = bool(f.get("kill"))
             enc = f.get("encounterID") or 0
-            encounters.setdefault(enc, {"id": enc, "name": f.get("name"), "zone": zone.get("name"),
-                                        "zone_id": zone.get("id"), "first_seen": t0 + f["startTime"]})
+            ez_id, ez_name = encounter_zone(enc, zone)
+            encounters.setdefault(enc, {"id": enc, "name": f.get("name"), "zone": ez_name,
+                                        "zone_id": ez_id, "first_seen": t0 + f["startTime"]})
             tables = (raw.get("fights") or {}).get(str(fid)) or {}
             dd = {e.get("id"): e for e in _entries(tables.get("dd")) if e.get("id") in actors}
             hl = {e.get("id"): e for e in _entries(tables.get("hl")) if e.get("id") in actors}
