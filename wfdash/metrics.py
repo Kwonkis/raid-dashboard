@@ -70,6 +70,41 @@ ZONE_ENCOUNTERS = {
 }
 
 
+# 네임드 한글 이름. 하이잘 정상은 운영진이 확인한 표기, 지하 심굴은 번역 추정(인게임 표기와 다르면
+# config.yaml 의 encounter_names 에 {ID: 이름} 으로 적어 고친다).
+ENCOUNTER_KO = {
+    3337: "정상 수호자 반달라르", 3338: "늙은 어둠숨이", 3339: "잃어버린 시간의 대대", 3340: "실베스트리스 더스크송",
+    3341: "아나라 칠윈드", 3342: "장로 민데렐", 3343: "추적자 스틸윈드", 3344: "부패의 고대정령",
+    3345: "심연의 가랄리스", 3346: "카트리스", 3347: "가시의 의회", 3348: "꿈에 속박된 나이서스", 3349: "야생왕",
+    3489: "공포직조자 칼리스", 3486: "장로 엉킨발톱", 3491: "서리울음", 3483: "슬픔의 샘", 3484: "아메트락스",
+}
+
+
+def duplicate_fights(raws: list[dict]) -> set:
+    """같은 전투를 두 사람이 따로 올린 경우(같은 네임드, 시간이 거의 겹침) 한쪽만 남긴다.
+    남기는 쪽: 전투가 더 많이 담긴 리포트. 돌려주는 값은 버릴 (리포트 코드, 전투 ID)."""
+    rows = []
+    for raw in raws:
+        b = raw["base"]
+        fs = [f for f in b.get("fights") or [] if f.get("encounterID")]
+        for f in fs:
+            rows.append((b["startTime"] + f["startTime"], b["startTime"] + f["endTime"], f["encounterID"],
+                         len(fs), b["code"], f["id"]))
+    rows.sort()
+    drop = set()
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if b[0] > a[1]:
+                break
+            if a[2] != b[2] or a[4] == b[4] or (a[4], a[5]) in drop or (b[4], b[5]) in drop:
+                continue
+            overlap = min(a[1], b[1]) - max(a[0], b[0])
+            if overlap >= 0.8 * min(a[1] - a[0], b[1] - b[0]):
+                loser = b if (a[3], b[4]) >= (b[3], a[4]) else a       # 전투 수가 많은 리포트를 남긴다
+                drop.add((loser[4], loser[5]))
+    return drop
+
+
 def encounter_zone(enc: int, report_zone: dict) -> tuple:
     """네임드 ID → (공격대 ID, 이름). 목록에 있으면 그 공격대, 목록을 아는 공격대의 리포트인데
     목록에 없는 전투(던전 등)는 '기타', 목록을 모르는 공격대는 리포트에 적힌 공격대를 따른다."""
@@ -265,7 +300,10 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     players: dict[str, dict] = {}
     rankings_seen = False
 
-    for raw in load_raw():
+    raws = load_raw()
+    dup = set() if demo else duplicate_fights(raws)
+    ko_names = {**ENCOUNTER_KO, **{int(k): str(v) for k, v in (cfg.get("encounter_names") or {}).items()}}
+    for raw in raws:
         base = raw["base"]
         code = base["code"]
         t0 = base["startTime"]
@@ -357,8 +395,10 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             kill = bool(f.get("kill"))
             enc = f.get("encounterID") or 0
             ez_id, ez_name = encounter_zone(enc, zone)
-            encounters.setdefault(enc, {"id": enc, "name": f.get("name"), "zone": ez_name,
-                                        "zone_id": ez_id, "first_seen": t0 + f["startTime"]})
+            if ez_id == 0 or (code, fid) in dup:
+                continue        # 공격대가 아닌 전투(던전 등)와 중복으로 올라온 전투는 집계하지 않는다
+            encounters.setdefault(enc, {"id": enc, "name": ko_names.get(enc) or f.get("name"), "name_en": f.get("name"),
+                                        "zone": ez_name, "zone_id": ez_id, "first_seen": t0 + f["startTime"]})
             tables = (raw.get("fights") or {}).get(str(fid)) or {}
             dd = {e.get("id"): e for e in _entries(tables.get("dd")) if e.get("id") in actors}
             hl = {e.get("id"): e for e in _entries(tables.get("hl")) if e.get("id") in actors}
@@ -603,17 +643,29 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         # 물약·룬 준수 여부는 도핑 항목처럼 ✓/✗ 로 보여 주고 준수율에 넣는다
         rules_out["consumables"].append({"key": POTION_KEY, "label": "물약·룬 (처치)",
                                          "configured": True, "required": True})
+    # 고정 인원 명단: 명단에 있는 사람과 '명단 외'(용병·대타)를 구분한다. 명단이 없으면 전원 고정 인원으로 둔다
+    from . import roster as R
+    ros = {"names": []} if demo else R.current(cfg)
+    rset = {R.norm(n) for n in ros["names"]}
+    seen = {R.norm(n) for n in players}
+    for p in players.values():
+        p["roster"] = R.norm(p["name"]) in rset if rset else True
+    roster_meta = {"active": bool(rset), "count": len(ros["names"]), "source": ros.get("source"),
+                   "read_at": ros.get("read_at"), "url": ros.get("url"),
+                   "missing": [n for n in ros["names"] if R.norm(n) not in seen]}
+    used_weeks = {f["week"] for f in fights_out}
     dataset = {
         "meta": {
+            "roster": roster_meta,
             "guild": cfg["guild"]["name"], "faction": cfg["guild"]["faction"],
             "region": str(cfg["guild"]["region"]).upper(), "server": cfg["guild"]["server_slug"],
             "generated_at": datetime.now(timezone(timedelta(hours=cfg["week"]["utc_offset_hours"]))).strftime("%Y-%m-%d %H:%M"),
             "guild_url": f"https://{site_host}/guild/id/{cfg['guild']['id']}",
             "demo": demo, "parses": rankings_seen, "thresholds": th,
         },
-        "weeks": [{"key": k, "label": v} for k, v in sorted(weeks.items())],
+        "weeks": [{"key": k, "label": v} for k, v in sorted(weeks.items()) if k in used_weeks or not fights_out],
         "encounters": sorted(encounters.values(), key=lambda e: e["first_seen"]),
-        "players": sorted(players.values(), key=lambda p: (["tank", "healer", "dps"].index(p["role"]), p["name"])),
+        "players": sorted(players.values(), key=lambda p: (not p["roster"], ["tank", "healer", "dps"].index(p["role"]), p["name"])),
         "reports": reports_out, "fights": fights_out, "pf": pf_out, "deaths": deaths_out, "kicks": kicks_out,
         "rules": rules_out,
         "rankings": {"guild": extras.get("guild") or {}, "players": allstars},

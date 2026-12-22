@@ -249,6 +249,13 @@ function rankedBars(items, unit){              // [{label, value}] 큰 순서
 const WEEKS = DS.weeks, LATEST = WEEKS.length ? WEEKS[WEEKS.length-1].key : null;
 const WL = Object.fromEntries(WEEKS.map(w => [w.key, w.label]));
 const ENC = Object.fromEntries(DS.encounters.map(e => [e.id, e]));
+// 고정 인원 명단: 명단에 있는 사람은 역할별로, 없는 사람(용병·대타)은 '명단 외'로 아래에 묶는다
+const RM = DS.meta.roster || {active:false};
+const IN_ROSTER = Object.fromEntries(DS.players.map(p => [p.name, p.roster !== false]));
+const grpOf = p => !RM.active || p.roster !== false ? ROLE[p.role] : "명단 외 · " + ROLE[p.role];
+const rosterNote = () => !RM.active ? null : h("p", {class:"note"},
+  `고정 인원: ${RM.source === "forg" ? "forg.gg 명단" : "예비 명단(config.yaml)"} ${RM.count}명` + (RM.read_at ? ` · ${RM.read_at} 확인` : "") + ". 명단에 없는 참여자는 '명단 외'로 아래에 묶습니다" +
+  (RM.missing && RM.missing.length ? `. 명단에 있지만 로그에 없는 이름: ${RM.missing.join(", ")}` : ""));
 const MINF = DS.meta.thresholds.min_fight_seconds, PARSE = DS.meta.parses;
 const FDUR = Object.fromEntries(DS.fights.map(f => [f.report+"#"+f.fight, f.dur]));
 const judged = r => FDUR[r.report+"#"+r.fight] >= MINF;
@@ -261,7 +268,7 @@ const ZONES = (() => {
   for (const e of DS.encounters) if (!m.has(zoneOf(e))) m.set(zoneOf(e), e.zone);
   for (const z of Object.keys(DS.rankings.guild || {})) if (!m.has(+z)) m.set(+z, null);
   const pos = id => { const i = ZONE_ORDER.indexOf(id); return i < 0 ? 99 : i; };
-  return [...m].map(([id, name]) => ({id, name: (DS.meta.zone_labels || {})[id] || ZONE_KO[id] || name || "존 " + id}))
+  return [...m].filter(([id]) => id !== 0).map(([id, name]) => ({id, name: (DS.meta.zone_labels || {})[id] || ZONE_KO[id] || name || "존 " + id}))
     .sort((a, b) => pos(a.id) - pos(b.id) || a.id - b.id);
 })();
 const state = {tab:"raid", week:LATEST, enc:null, fight:null, player:null, metric:"idx", zone: ZONES.length ? ZONES[0].id : null};
@@ -330,14 +337,14 @@ function viewRaid(){
   // 순위·올스타 (선택한 존)
   const gr = (DS.rankings.guild || {})[zid], stars = DS.rankings.players || {};
   // 이 공격대에 우리 로그로 참여한 인원만 (다른 공격대에만 온 인원의 개인 기록이 섞이지 않게)
-  const inZone = new Set(DS.pf.filter(r => ENC[r.enc] && zoneOf(ENC[r.enc]) === zid).map(r => r.name));
+  const inZone = new Set(DS.pf.filter(r => zEnc.has(r.enc) && r.week === wk).map(r => r.name));
   const starList = Object.entries(stars).map(([n, zs]) => ({name:n, ...(zs[zid] || {})}))
     .filter(x => inZone.has(x.name) && (x.points != null || x.best_avg != null))
     .sort((a,b) => (b.points ?? -1) - (a.points ?? -1) || (b.best_avg ?? -1) - (a.best_avg ?? -1));
   const rankNum = p => p && p.number != null ? fmt(p.number) + "위" : "–";
   const noPoints = starList.length && starList.every(x => x.points == null);
   root.append(card(`길드 순위와 올스타 — ${zone.name}`,
-    "우리 로그에 이 공격대로 참여한 인원만 표시. 점수는 와우로그의 캐릭터별 기록이라 다른 공대에서 올린 로그도 반영됩니다" + (noPoints ? ". 이 공격대는 올스타 점수가 아직 집계되지 않아 최고 파스 평균만 표시합니다" : ""),
+    `${WL[wk] || ""} 로그(이 공격대를 마지막으로 간 주)에 참여한 인원만 표시. 점수는 와우로그의 캐릭터별 기록이라 다른 공대에서 올린 로그도 반영됩니다` + (noPoints ? ". 이 공격대는 올스타 점수가 아직 집계되지 않아 최고 파스 평균만 표시합니다" : ""),
     gr || starList.length
       ? h("div", null,
           h("div", {class:"stats"}, [["세계", gr && gr.worldRank], ["지역", gr && gr.regionRank], ["서버", gr && gr.serverRank]]
@@ -384,7 +391,7 @@ function viewTrend(){
   t.append(h("thead", null, h("tr", null, h("th", null, "캐릭터"), WEEKS.map(w => h("th", {class:"c"}, w.label)), h("th", {class:"num"}, "지난주 대비"))));
   const tb = h("tbody"); let role = null;
   for (const p of DS.players){
-    if (p.role !== role){ role = p.role; tb.append(h("tr", {class:"grp"}, h("td", {colspan: WEEKS.length+2}, ROLE[role]))); }
+    if (grpOf(p) !== role){ role = grpOf(p); tb.append(h("tr", {class:"grp"}, h("td", {colspan: WEEKS.length+2}, role))); }
     const vals = WEEKS.map(w => weekStat(p.name, w.key, m));
     const tr = h("tr", null, nameCell(p));
     vals.forEach((v,i) => {
@@ -398,14 +405,21 @@ function viewTrend(){
   }
   t.append(tb);
   const scale = h("div", {class:"scale"}, fmt1(lo), [0.05,0.2,0.35,0.5,0.65,0.8,0.95].map(x => h("i", {style:{background:rampColor(x)}})), fmt1(hi), " · 오른쪽 색일수록 값이 큼" );
-  return h("div", {class:"grid"}, card("인원별 주차 추이 — " + METRICS[m], METRIC_NOTE[m], all.length ? h("div", {class:"scroll"}, t) : h("div", {class:"empty"}, "이 지표는 아직 값이 없습니다."), all.length ? scale : null));
+  return h("div", {class:"grid"}, card("인원별 주차 추이 — " + METRICS[m], METRIC_NOTE[m], rosterNote(), all.length ? h("div", {class:"scroll"}, t) : h("div", {class:"empty"}, "이 지표는 아직 값이 없습니다."), all.length ? scale : null));
 }
 
 /* ---------- 화면: 네임드별 ---------- */
+// 네임드 선택 목록: 선택한 주차에 트라이한 네임드만(공격대 순서 → 처음 만난 순서). '전체 기간'이면 전부
+function bossOptions(){
+  const wk = state.week, on = new Set(DS.fights.filter(f => wk === "all" || f.week === wk).map(f => f.enc));
+  const zpos = e => { const i = ZONES.findIndex(z => z.id === zoneOf(e)); return i < 0 ? 99 : i; };
+  return DS.encounters.filter(e => on.has(e.id)).sort((a,b) => zpos(a) - zpos(b) || a.first_seen - b.first_seen);
+}
 function viewBoss(){
   const root = h("div", {class:"grid"});
   if (!DS.encounters.length){ root.append(h("div", {class:"card empty"}, "아직 수집된 전투가 없습니다.")); return root; }
-  if (!ENC[state.enc]) state.enc = DS.encounters[0].id;
+  const opts = bossOptions();
+  if (!opts.some(e => e.id === state.enc)) state.enc = opts.length ? opts[0].id : DS.encounters[0].id;
   const fs = DS.fights.filter(f => f.enc === state.enc && (state.week === "all" || f.week === state.week)).sort((a,b) => a.start-b.start);
   if (!fs.length){ root.append(h("div", {class:"card empty"}, "선택한 주차에 이 네임드 트라이가 없습니다.")); return root; }
   let sel = fs.find(f => f.report+"#"+f.fight === state.fight);
@@ -487,16 +501,25 @@ function viewPlayer(){
       lineChart(pts, p.role === "tank" ? "%" : "", p.role === "tank" ? {max:100} : {zero:false, ref:100, refLabel:"중앙값"}), [{label:"주차"},{label:"값",cls:"num"}], pts.map(x => [x.label, fmt1(x.value)])),
     card("표시 항목 누적", "전체 기간", fItems.length ? rankedBars(fItems, "회") : h("div", {class:"empty"}, "표시된 항목이 없습니다."))));
   const head = [{label:"네임드"},{label:"처치",cls:"num"},{label:"트라이",cls:"num"},{label: p.role === "healer" ? "HPS (처치)" : "DPS (처치)",cls:"num"},{label:"지수",cls:"num"},...(PARSE ? [{label:"파스",cls:"num"}] : []),{label:"활동",cls:"num"},{label:"사망",cls:"num"},{label:"표시 항목"}];
-  const body = DS.encounters.map(e => {
-    const r = rw.filter(x => x.enc === e.id), k = r.filter(x => x.kill);
-    if (!r.length) return null;
-    const fc = {}; for (const x of r) for (const f of x.flags) fc[f] = (fc[f]||0)+1;
-    return {onclick: () => { state.enc = e.id; state.fight = null; state.tab = "boss"; render(); }, cells:[h("span", {class:"name"}, e.name), fmt(k.length), fmt(r.length),
-      fmt(avg(k.map(x => p.role === "healer" ? x.hps : x.dps))), fmt1(avg(k.map(x => x.idx))), ...(PARSE ? [fmt1(avg(k.map(x => x.parse)))] : []),
-      avg(k.map(x => x.active)) == null ? "–" : fmt(avg(k.map(x => x.active))) + "%", fmt(r.filter(x => x.died).length),
-      h("span", null, Object.entries(fc).map(([f,n]) => h("span", {class:"chip"}, `! ${f} ${n}`)))]};
-  }).filter(Boolean);
-  root.append(card(`${WL[wk]} 네임드별 기록`, "행을 누르면 네임드별 화면으로 이동합니다", body.length ? dataTable(head, body) : h("div", {class:"empty"}, "이번 주 참여 기록이 없습니다.")));
+  // 공격대별로 따로: 각 공격대는 이 캐릭터가 그 공격대에 마지막으로 참여한 주의 기록을 보여 준다
+  let any = false;
+  for (const z of ZONES){
+    const zr = rows.filter(x => ENC[x.enc] && zoneOf(ENC[x.enc]) === z.id);
+    if (!zr.length) continue;
+    any = true;
+    const zw = zr.map(x => x.week).sort().pop(), rz = zr.filter(x => x.week === zw);
+    const body = DS.encounters.filter(e => zoneOf(e) === z.id).map(e => {
+      const r = rz.filter(x => x.enc === e.id), k = r.filter(x => x.kill);
+      if (!r.length) return null;
+      const fc = {}; for (const x of r) for (const f of x.flags) fc[f] = (fc[f]||0)+1;
+      return {onclick: () => { state.enc = e.id; state.week = zw; state.fight = null; state.tab = "boss"; render(); }, cells:[h("span", {class:"name"}, e.name), fmt(k.length), fmt(r.length),
+        fmt(avg(k.map(x => p.role === "healer" ? x.hps : x.dps))), fmt1(avg(k.map(x => x.idx))), ...(PARSE ? [fmt1(avg(k.map(x => x.parse)))] : []),
+        avg(k.map(x => x.active)) == null ? "–" : fmt(avg(k.map(x => x.active))) + "%", fmt(r.filter(x => x.died).length),
+        h("span", null, Object.entries(fc).map(([f,n]) => h("span", {class:"chip"}, `! ${f} ${n}`)))]};
+    }).filter(Boolean);
+    root.append(card(`${z.name} — ${WL[zw]} 네임드별 기록`, "행을 누르면 네임드별 화면으로 이동합니다", dataTable(head, body)));
+  }
+  if (!any) root.append(card("네임드별 기록", null, h("div", {class:"empty"}, "참여 기록이 없습니다.")));
   return root;
 }
 
@@ -510,7 +533,7 @@ function viewCheck(){
   for (const p of DS.players){
     const rows = pfBy(r => r.name === p.name && inW(r) && judged(r));
     if (!rows.length) continue;
-    if (p.role !== role){ role = p.role; body.push({group: ROLE[role]}); }
+    if (grpOf(p) !== role){ role = grpOf(p); body.push({group: role}); }
     // 묶음 기준 항목(영약·비약)은 충족 횟수 옆에 판정된 전투의 평균 개수를 함께 보여 준다. 예: ✗ 0/3 · 비약 1개
     const cavg = c => { const cs = rows.map(r => (r.cons_cnt || {})[c.key]).filter(Boolean); if (!cs.length) return null;
       const parts = Object.keys(cs[0]).map(n => [n, avg(cs.map(x => x[n]))]).filter(([, a]) => a > 0).map(([n, a]) => `${n} ${fmt1(a)}개`);
@@ -520,7 +543,7 @@ function viewCheck(){
     body.push({cells:[nameCell(p), fmt(rows.length), fmt(rows.filter(r => r.kill).length), ...cons.map(cc), ...casts.map(uc)]});
   }
   const note = `(처치) 항목은 처치한 전투만 판정하며, 충족 횟수 뒤의 숫자는 그 전투들에서 걸려 있던 평균 개수입니다. 전투 ${th.min_fight_seconds}초 이상 트라이만 집계. ✓ 전부 충족 · ! 80% 이상 · ✗ 80% 미만 · – 규칙 미설정`;
-  return h("div", {class:"grid"}, card("준비도 — " + (wk === "all" ? "전체 기간" : WL[wk]), note, body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
+  return h("div", {class:"grid"}, card("준비도 — " + (wk === "all" ? "전체 기간" : WL[wk]), note, rosterNote(), body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
 }
 
 /* ---------- 화면: 실수 ---------- */
@@ -563,10 +586,11 @@ function viewMiss(){
     if (known.length){
       const g = {};                               // 캐릭터 + 실수 종류별로 묶기
       for (const m of known) for (const c of m.culprits){ const k = c.name + "|" + c.what; (g[k] = g[k] || {name:c.name, what:c.what, basis:new Set(), list:[], n:0}); g[k].basis.add(m.basis); g[k].list.push({m, n:c.n}); g[k].n += c.n; }
-      const rows = Object.values(g).sort((a,b) => b.n - a.n || b.list.length - a.list.length || a.name.localeCompare(b.name));
+      const out = x => RM.active && IN_ROSTER[x.name] === false ? 1 : 0;
+      const rows = Object.values(g).sort((a,b) => out(a) - out(b) || b.n - a.n || b.list.length - a.list.length || a.name.localeCompare(b.name));
       const cn = rules[0].count || "휘말린 인원";
       sub.push(dataTable([{label:"캐릭터"},{label:"실수"},{label:"횟수",cls:"num"},{label:cn,cls:"num"},{label:"근거"},{label:`발생 (트라이 · 시각 · ${cn})`,cls:"txt"}],
-        rows.map(x => ({cells:[[h("span", {class:"name", onclick: () => goPlayer(x.name)}, x.name), ROLE_OF[x.name] === "tank" ? h("span", {class:"cls"}, " 탱커") : null],
+        rows.map(x => ({cells:[[h("span", {class:"name", onclick: () => goPlayer(x.name)}, x.name), ROLE_OF[x.name] === "tank" ? h("span", {class:"cls"}, " 탱커") : null, out(x) ? h("span", {class:"cls"}, " 명단 외") : null],
           x.what, fmt(x.list.length), fmt(x.n) + "명", [...x.basis].join(", "),
           h("span", null, x.list.map(({m, n}) => h("span", {style:{marginRight:"12px", whiteSpace:"nowrap"}}, tip(when(m), m.tip || [`대상 외 ${m.outsiders.length}명 피해`, `대상: ${m.holders.join(", ")}`]), `${n}명`)))]}))));
     }
@@ -589,14 +613,14 @@ function viewMiss(){
   for (const p of DS.players){
     const rows = pfBy(r => r.name === p.name && inW(r) && judged(r));
     if (!rows.length) continue;
-    if (p.role !== role){ role = p.role; body.push({group: ROLE[role]}); }
+    if (grpOf(p) !== role){ role = grpOf(p); body.push({group: role}); }
     const av = rows[0].avoid_hits == null ? "미설정" : fmt(sum(rows.map(r => r.avoid_hits)));
     const cnt = f => rows.filter(r => r.flags.includes(f)).length;
     body.push({cells:[nameCell(p), fmt(rows.length), fmt(sum(rows.map(r => r.mech_miss))), av, fmt(rows.filter(r => r.died).length), fmt(cnt("이른 사망")), fmt(cnt("저활동")), fmt(sum(rows.map(r => r.kicks))), fmt(sum(rows.map(r => r.dispels)))]});
   }
   root.append(card("사망·활동 요약 — " + (wk === "all" ? "전체 기간" : WL[wk]),
     `모든 공격대 합계. 전투 ${th.min_fight_seconds}초 이상 트라이만 집계. 저활동 기준: 딜러 ${th.active_pct_min.dps}% · 힐러 ${th.active_pct_min.healer}% · 탱커 ${th.active_pct_min.tank}% 미만. 이른 사망: 전투 앞 ${th.early_death_pct}% 안에 사망`,
-    body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
+    rosterNote(), body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
   return root;
 }
 
@@ -611,8 +635,12 @@ function render(){
   const f = document.getElementById("filters"); f.replaceChildren();
   const weekOpts = [...[...WEEKS].reverse().map(w => [w.key, w.label]), ["all","전체 기간"]];
   if (state.tab === "boss" || state.tab === "check" || state.tab === "miss") f.append(sel("주차", state.week, weekOpts, v => { state.week = v; state.fight = null; render(); }));
-  if (state.tab === "boss") f.append(sel("네임드", state.enc, DS.encounters.map(e => [e.id, e.name]), v => { state.enc = +v; state.fight = null; render(); }));
-  if (state.tab === "player") f.append(sel("캐릭터", state.player, DS.players.map(p => [p.name, `${p.name} (${ROLE[p.role]})`]), v => { state.player = v; render(); }));
+  if (state.tab === "boss"){
+    const opts = bossOptions(), multi = new Set(opts.map(zoneOf)).size > 1;
+    if (!opts.some(e => e.id === state.enc) && opts.length){ state.enc = opts[0].id; state.fight = null; }
+    f.append(sel("네임드", state.enc, opts.map(e => [e.id, (multi ? (ZONES.find(z => z.id === zoneOf(e)) || {name:""}).name + " · " : "") + e.name]), v => { state.enc = +v; state.fight = null; render(); }));
+  }
+  if (state.tab === "player") f.append(sel("캐릭터", state.player, DS.players.map(p => [p.name, `${p.name} (${grpOf(p)})`]), v => { state.player = v; render(); }));
   if (state.tab === "trend") f.append(sel("지표", state.metric, Object.entries(METRICS).map(([k,t]) => [k, t + (k === "parse" && !DS.meta.parses ? " (랭킹 미제공)" : ""), k === "parse" && !DS.meta.parses]), v => { state.metric = v; render(); }));
   document.getElementById("view").replaceChildren(TABS.find(t => t[0] === state.tab)[2]());
 }

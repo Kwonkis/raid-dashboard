@@ -104,6 +104,8 @@ def main(argv: list[str]) -> None:
             new = []
         else:
             new = col.collect(cfg, rules, refresh="--refresh" in args)
+        from . import roster
+        roster.refresh(cfg)            # 고정 인원 명단(forg.gg). 와우로그 사용량과 무관하므로 매번 확인한다
         ds = build()
         if cfg["sheets"]["enabled"]:
             from . import sheets

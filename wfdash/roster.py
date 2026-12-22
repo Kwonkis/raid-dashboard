@@ -1,0 +1,72 @@
+"""고정 인원 명단. forg.gg 공유 페이지에서 읽고, 실패하면 마지막으로 읽은 명단을 쓴다.
+
+우선순위: ① 방금 forg.gg 에서 읽은 명단 → ② data/state.json 에 보관된 마지막 성공본
+        → ③ config.yaml 의 roster.members (직접 적어 둔 명단) → ④ 없음(전원을 고정 인원으로 취급)
+forg.gg 는 공식 API 가 아니라 공유 페이지에 실려 오는 데이터를 읽는 것이라, 사이트 구조가 바뀌면 ①이 실패할 수 있다.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+from . import config as C
+from .notify import _state_file, load_state
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+
+
+def norm(name: str) -> str:
+    """이름 비교용: 띄어쓰기·대소문자 차이는 무시한다(예: '야성적 이야' = '야성 적이야')."""
+    return re.sub(r"\s+", "", str(name or "")).casefold()
+
+
+def parse_forg(html: str) -> dict:
+    """공유 페이지 HTML → {"names": [...], "title": 공격대 이름, "updated_at": 사이트의 마지막 수정 시각}"""
+    chunks = re.findall(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', html)
+    payload = "".join(json.loads(c) for c in chunks)
+    at = payload.find('"raidGroup":')
+    if at < 0:
+        raise ValueError("페이지에서 공격대 데이터(raidGroup)를 찾지 못했습니다(사이트 구조 변경 가능성)")
+    rg, _ = json.JSONDecoder().raw_decode(payload, payload.index("{", at))
+    names = [str(m.get("name")).strip() for m in (rg.get("data") or {}).get("members") or [] if m.get("name")]
+    if not names:
+        raise ValueError("공격대 데이터에 등록된 인원이 없습니다")
+    return {"names": list(dict.fromkeys(names)), "title": rg.get("name"), "updated_at": rg.get("updatedAt")}
+
+
+def refresh(cfg: dict) -> dict:
+    """forg.gg 에서 명단을 읽어 보관한다. 실패해도 예외를 내지 않고 보관본으로 넘어간다."""
+    url = ((cfg.get("roster") or {}).get("forg_url") or "").strip()
+    if not url:
+        return current(cfg)
+    try:
+        r = requests.get(url, timeout=30, headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"})
+        r.raise_for_status()
+        got = parse_forg(r.content.decode("utf-8", errors="replace"))
+    except Exception as e:                      # 네트워크·차단·구조 변경 무엇이든 보관본으로
+        print(f"::warning::forg.gg 명단을 읽지 못했습니다 — 보관된 명단을 씁니다: {e}")
+        return current(cfg)
+    tz = timezone(timedelta(hours=cfg["week"]["utc_offset_hours"]))
+    got.update({"source": "forg", "url": url, "read_at": datetime.now(tz).strftime("%Y-%m-%d %H:%M")})
+    st = load_state()
+    if (st.get("roster") or {}).get("names") != got["names"] or (st.get("roster") or {}).get("updated_at") != got["updated_at"]:
+        st["roster"] = got                     # 내용이 바뀌었을 때만 저장(쓸데없는 커밋 방지)
+        C.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        _state_file().write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"forg.gg 명단 {len(got['names'])}명 확인")
+    return got
+
+
+def current(cfg: dict) -> dict:
+    """지금 쓸 명단(조회 없이). 없으면 {"names": []}."""
+    saved = load_state().get("roster") or {}
+    if saved.get("names"):
+        return saved
+    members = [str(n).strip() for n in (cfg.get("roster") or {}).get("members") or [] if str(n).strip()]
+    if members:
+        return {"names": members, "source": "config", "url": (cfg.get("roster") or {}).get("forg_url")}
+    return {"names": []}
