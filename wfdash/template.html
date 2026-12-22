@@ -249,13 +249,14 @@ function rankedBars(items, unit){              // [{label, value}] 큰 순서
 const WEEKS = DS.weeks, LATEST = WEEKS.length ? WEEKS[WEEKS.length-1].key : null;
 const WL = Object.fromEntries(WEEKS.map(w => [w.key, w.label]));
 const ENC = Object.fromEntries(DS.encounters.map(e => [e.id, e]));
-// 고정 인원 명단: 명단에 있는 사람은 역할별로, 없는 사람(용병·대타)은 '명단 외'로 아래에 묶는다
+// 고정 인원 명단: 본명단은 역할별로 위에, 예비 인원과 명단에 없는 참여자(용병·대타)는 아래에 따로 묶는다
 const RM = DS.meta.roster || {active:false};
-const IN_ROSTER = Object.fromEntries(DS.players.map(p => [p.name, p.roster !== false]));
-const grpOf = p => !RM.active || p.roster !== false ? ROLE[p.role] : "명단 외 · " + ROLE[p.role];
+const TIER = Object.fromEntries(DS.players.map(p => [p.name, !RM.active || p.roster !== false ? "" : p.bench ? "예비" : "명단 외"]));
+const grpOf = p => (TIER[p.name] ? TIER[p.name] + " · " : "") + ROLE[p.role];
 const rosterNote = () => !RM.active ? null : h("p", {class:"note"},
-  `고정 인원: ${RM.source === "forg" ? "forg.gg 명단" : "예비 명단(config.yaml)"} ${RM.count}명` + (RM.read_at ? ` · ${RM.read_at} 확인` : "") + ". 명단에 없는 참여자는 '명단 외'로 아래에 묶습니다" +
-  (RM.missing && RM.missing.length ? `. 명단에 있지만 로그에 없는 이름: ${RM.missing.join(", ")}` : ""));
+  `고정 인원: ${RM.source === "forg" ? "forg.gg 편성표" : "저장해 둔 명단(config.yaml)"} 본명단 ${RM.count}명` + (RM.size && RM.size > RM.count ? ` (${RM.size}인 중 ${RM.size - RM.count}자리 비어 있음)` : "") +
+  (RM.bench ? ` · 예비 ${RM.bench}명` : "") + (RM.read_at ? ` · ${RM.read_at} 확인` : "") + ". 예비 인원과 명단에 없는 참여자는 아래에 따로 묶습니다" +
+  (RM.missing && RM.missing.length ? `. 본명단에 있지만 로그에 없는 이름: ${RM.missing.join(", ")}` : ""));
 const MINF = DS.meta.thresholds.min_fight_seconds, PARSE = DS.meta.parses;
 const FDUR = Object.fromEntries(DS.fights.map(f => [f.report+"#"+f.fight, f.dur]));
 const judged = r => FDUR[r.report+"#"+r.fight] >= MINF;
@@ -586,11 +587,11 @@ function viewMiss(){
     if (known.length){
       const g = {};                               // 캐릭터 + 실수 종류별로 묶기
       for (const m of known) for (const c of m.culprits){ const k = c.name + "|" + c.what; (g[k] = g[k] || {name:c.name, what:c.what, basis:new Set(), list:[], n:0}); g[k].basis.add(m.basis); g[k].list.push({m, n:c.n}); g[k].n += c.n; }
-      const out = x => RM.active && IN_ROSTER[x.name] === false ? 1 : 0;
+      const out = x => TIER[x.name] === "예비" ? 1 : TIER[x.name] ? 2 : 0;
       const rows = Object.values(g).sort((a,b) => out(a) - out(b) || b.n - a.n || b.list.length - a.list.length || a.name.localeCompare(b.name));
       const cn = rules[0].count || "휘말린 인원";
       sub.push(dataTable([{label:"캐릭터"},{label:"실수"},{label:"횟수",cls:"num"},{label:cn,cls:"num"},{label:"근거"},{label:`발생 (트라이 · 시각 · ${cn})`,cls:"txt"}],
-        rows.map(x => ({cells:[[h("span", {class:"name", onclick: () => goPlayer(x.name)}, x.name), ROLE_OF[x.name] === "tank" ? h("span", {class:"cls"}, " 탱커") : null, out(x) ? h("span", {class:"cls"}, " 명단 외") : null],
+        rows.map(x => ({cells:[[h("span", {class:"name", onclick: () => goPlayer(x.name)}, x.name), ROLE_OF[x.name] === "tank" ? h("span", {class:"cls"}, " 탱커") : null, out(x) ? h("span", {class:"cls"}, " " + TIER[x.name]) : null],
           x.what, fmt(x.list.length), fmt(x.n) + "명", [...x.basis].join(", "),
           h("span", null, x.list.map(({m, n}) => h("span", {style:{marginRight:"12px", whiteSpace:"nowrap"}}, tip(when(m), m.tip || [`대상 외 ${m.outsiders.length}명 피해`, `대상: ${m.holders.join(", ")}`]), `${n}명`)))]}))));
     }

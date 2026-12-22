@@ -26,7 +26,7 @@ DEFAULTS = {
         "min_fight_seconds": 60,
     },
     "roster_overrides": {},
-    "roster": {"forg_url": "", "members": []},       # 고정 인원 명단 (forg.gg 공유 주소 + 직접 적은 예비 명단)
+    "roster": {"forg_url": "", "members": [], "bench": [], "size": None},       # 고정 인원 명단 (forg.gg 공유 주소 + 직접 적은 예비 명단)
     "encounter_names": {},                           # 네임드 한글 이름을 고치거나 추가할 때: {네임드 ID: 이름}
     "outputs": {"site_dir": "site", "site_url": ""},
     "sheets": {"enabled": False, "spreadsheet_id": "", "notes_tab": "운영진메모"},

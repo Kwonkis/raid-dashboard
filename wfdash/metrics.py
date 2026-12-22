@@ -647,10 +647,13 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     from . import roster as R
     ros = {"names": []} if demo else R.current(cfg)
     rset = {R.norm(n) for n in ros["names"]}
+    bset = {R.norm(n) for n in ros.get("bench") or []} - rset
     seen = {R.norm(n) for n in players}
     for p in players.values():
-        p["roster"] = R.norm(p["name"]) in rset if rset else True
-    roster_meta = {"active": bool(rset), "count": len(ros["names"]), "source": ros.get("source"),
+        p["roster"] = R.norm(p["name"]) in rset if rset else True      # 본명단
+        p["bench"] = R.norm(p["name"]) in bset                         # 예비
+    roster_meta = {"active": bool(rset), "count": len(ros["names"]), "bench": len(ros.get("bench") or []),
+                   "size": ros.get("size"), "source": ros.get("source"),
                    "read_at": ros.get("read_at"), "url": ros.get("url"),
                    "missing": [n for n in ros["names"] if R.norm(n) not in seen]}
     used_weeks = {f["week"] for f in fights_out}
@@ -665,7 +668,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         },
         "weeks": [{"key": k, "label": v} for k, v in sorted(weeks.items()) if k in used_weeks or not fights_out],
         "encounters": sorted(encounters.values(), key=lambda e: e["first_seen"]),
-        "players": sorted(players.values(), key=lambda p: (not p["roster"], ["tank", "healer", "dps"].index(p["role"]), p["name"])),
+        "players": sorted(players.values(), key=lambda p: (0 if p["roster"] else 1 if p["bench"] else 2, ["tank", "healer", "dps"].index(p["role"]), p["name"])),
         "reports": reports_out, "fights": fights_out, "pf": pf_out, "deaths": deaths_out, "kicks": kicks_out,
         "rules": rules_out,
         "rankings": {"guild": extras.get("guild") or {}, "players": allstars},

@@ -1,5 +1,6 @@
 """고정 인원 명단. forg.gg 공유 페이지에서 읽고, 실패하면 마지막으로 읽은 명단을 쓴다.
 
+본명단 = 편성표에 배치된 인원, 예비 = 등록만 되고 배치되지 않은 인원.
 우선순위: ① 방금 forg.gg 에서 읽은 명단 → ② data/state.json 에 보관된 마지막 성공본
         → ③ config.yaml 의 roster.members (직접 적어 둔 명단) → ④ 없음(전원을 고정 인원으로 취급)
 forg.gg 는 공식 API 가 아니라 공유 페이지에 실려 오는 데이터를 읽는 것이라, 사이트 구조가 바뀌면 ①이 실패할 수 있다.
@@ -25,17 +26,32 @@ def norm(name: str) -> str:
 
 
 def parse_forg(html: str) -> dict:
-    """공유 페이지 HTML → {"names": [...], "title": 공격대 이름, "updated_at": 사이트의 마지막 수정 시각}"""
+    """공유 페이지 HTML → {"names": 본명단, "bench": 예비, "size": 공대 규모, "title", "updated_at"}
+
+    본명단 = 편성표(파티 칸)에 배치된 인원. 등록만 되어 있고 칸에 배치되지 않은 인원은 예비로 본다.
+    편성표가 비어 있으면 등록된 전원을 본명단으로 둔다."""
     chunks = re.findall(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)', html)
     payload = "".join(json.loads(c) for c in chunks)
     at = payload.find('"raidGroup":')
     if at < 0:
         raise ValueError("페이지에서 공격대 데이터(raidGroup)를 찾지 못했습니다(사이트 구조 변경 가능성)")
     rg, _ = json.JSONDecoder().raw_decode(payload, payload.index("{", at))
-    names = [str(m.get("name")).strip() for m in (rg.get("data") or {}).get("members") or [] if m.get("name")]
-    if not names:
+    members = {str(m.get("id")): str(m.get("name")).strip()
+               for m in (rg.get("data") or {}).get("members") or [] if m.get("name")}
+    if not members:
         raise ValueError("공격대 데이터에 등록된 인원이 없습니다")
-    return {"names": list(dict.fromkeys(names)), "title": rg.get("name"), "updated_at": rg.get("updatedAt")}
+    presets = sorted(rg.get("presets") or [], key=lambda p: p.get("sortOrder") or 0)
+    pdata = (presets[0].get("data") or {}) if presets else {}
+    placed_in = lambda size: [members[str(c)] for party in pdata.get(f"raid{size}") or [] for c in party or []
+                              if c is not None and str(c) in members]
+    size = pdata.get("currentRaidSize")
+    placed = placed_in(size) if size else []
+    if not placed:                              # 현재 규모 편성표가 비어 있으면 가장 많이 채워진 편성표
+        size, placed = max(((n, placed_in(n)) for n in (40, 25, 20, 10, 5)), key=lambda x: len(x[1]))
+    all_names = list(dict.fromkeys(members.values()))
+    names = list(dict.fromkeys(placed)) or all_names
+    return {"names": names, "bench": [n for n in all_names if n not in names], "size": size if placed else None,
+            "title": rg.get("name"), "updated_at": rg.get("updatedAt")}
 
 
 def refresh(cfg: dict) -> dict:
@@ -53,11 +69,12 @@ def refresh(cfg: dict) -> dict:
     tz = timezone(timedelta(hours=cfg["week"]["utc_offset_hours"]))
     got.update({"source": "forg", "url": url, "read_at": datetime.now(tz).strftime("%Y-%m-%d %H:%M")})
     st = load_state()
-    if (st.get("roster") or {}).get("names") != got["names"] or (st.get("roster") or {}).get("updated_at") != got["updated_at"]:
+    old = st.get("roster") or {}
+    if any(old.get(k) != got[k] for k in ("names", "bench", "updated_at")):
         st["roster"] = got                     # 내용이 바뀌었을 때만 저장(쓸데없는 커밋 방지)
         C.DATA_DIR.mkdir(parents=True, exist_ok=True)
         _state_file().write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"forg.gg 명단 {len(got['names'])}명 확인")
+    print(f"forg.gg 명단: 본명단 {len(got['names'])}명, 예비 {len(got['bench'])}명 확인")
     return got
 
 
@@ -66,7 +83,10 @@ def current(cfg: dict) -> dict:
     saved = load_state().get("roster") or {}
     if saved.get("names"):
         return saved
-    members = [str(n).strip() for n in (cfg.get("roster") or {}).get("members") or [] if str(n).strip()]
+    clean = lambda xs: [str(n).strip() for n in xs or [] if str(n).strip()]
+    members = clean((cfg.get("roster") or {}).get("members"))
     if members:
-        return {"names": members, "source": "config", "url": (cfg.get("roster") or {}).get("forg_url")}
-    return {"names": []}
+        return {"names": members, "bench": [n for n in clean((cfg.get("roster") or {}).get("bench")) if n not in members],
+                "size": (cfg.get("roster") or {}).get("size"),
+                "source": "config", "url": (cfg.get("roster") or {}).get("forg_url")}
+    return {"names": [], "bench": []}
