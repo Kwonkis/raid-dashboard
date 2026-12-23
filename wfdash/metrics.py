@@ -371,8 +371,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         # 안전장치: 이 리포트 어디에도 임시 마법부여가 한 건도 없으면, 로그에 그 정보가 없는 것으로 보고 판정하지 않는다
         wpn_known = any(w.get("te") for ws in wpn.values() for w in ws)
         # 이름으로 판정하는 도핑(음식 등): 이 리포트에서 그 이름으로 찍힌 버프 ID 를 찾는다
-        cat_names = {int(k): str(v) for k, v in ((raw.get("catalog") or {}).get("names") or {}).items()
-                     if str(k).lstrip("-").isdigit()}
+        cat_names = {int(k): str(v) for src in ((raw.get("catalog") or {}).get("names"), raw.get("aura_names"))
+                     for k, v in (src or {}).items() if str(k).lstrip("-").isdigit()}
         named: dict[str, set] = {}
         named_seen: dict[str, bool] = {}
         for rule in rules["consumables"]:
@@ -562,6 +562,10 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 for rule in rules["consumables"]:
                     if role not in rule["roles"]:
                         continue
+                    if rule["classes"] and r["cls"] not in rule["classes"]:
+                        continue                  # 이 직업에는 해당하지 않는 항목
+                    if rule["specs_exclude"] and r["spec"] in rule["specs_exclude"]:
+                        continue                  # 예: 고양 주술사는 임시 무기 마법부여를 할 수 없다
                     if rule["scope"] == "kill" and not kill:
                         continue                  # 처치한 전투에서만 판정하는 항목
                     if rule["source"] == "temp_enchant":

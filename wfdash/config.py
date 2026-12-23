@@ -154,7 +154,7 @@ def group_sigs(rules: dict) -> dict:
     """수집 항목별 지문. 규칙이 바뀌면 지문이 달라진 항목만 다시 받는다(전체를 다시 받지 않는다)."""
     ids = lambda xs: ",".join(str(i) for i in sorted(xs))
     mech = rules.get("mechanics", [])
-    return {"combatant": "v2",                       # v2: 무기 임시 마법부여를 함께 보관
+    return {"combatant": "v3",                       # v2: 무기 임시 마법부여 보관, v3: 버프 이름 보관
             "catalog": "v1",                          # 규칙 후보용 목록(기술 이름, 시전·받은 피해 집계)
             "interrupts": "-", "dispels": "-",        # 규칙과 무관한 항목
             "casts": ids(rule_ids(rules, "casts")),

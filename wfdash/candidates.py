@@ -45,9 +45,10 @@ def build(raws: list[dict], rules: dict, ko_names: dict, dup: set, generated_at:
                     if encounter_zone(f.get("encounterID") or 0, zone)[0] != 0 and (code, fid) not in dup}
         if cat:
             with_cat += 1
-        for k, v in (cat.get("names") or {}).items():
-            if str(k).isdigit() and v:
-                names.setdefault(int(k), str(v))
+        for src in (raw.get("aura_names"), cat.get("names")):
+            for k, v in (src or {}).items():
+                if str(k).isdigit() and v:
+                    names.setdefault(int(k), str(v))
         errors += [f"{code}: {e}" for e in cat.get("errors") or []]
         if not probe and (cat.get("probe") or {}).get("gear_len"):
             probe = {"report": code, **cat["probe"]}

@@ -155,6 +155,7 @@ def _slim_tables(t: dict) -> dict:
 
 
 WEAPON_SLOTS = (15, 16, 17)
+RANK_RETRY_SECONDS = 3 * 3600
 
 
 POS_KEYS = ("timestamp", "fight", "sourceID", "x", "y", "resourceActor")     # 위치 기록은 필요한 값만 남긴다
@@ -432,8 +433,14 @@ def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | Non
         full = _rule_events(wcl, code, fight_ids, end, rules, todo, fights)
         if full.get("combatant"):
             probe = _probe(full)
+            # 전투 시작 버프의 이름. 기술 목록(masterData)에는 음식·영약처럼 전투 전에 걸린 버프가 빠져 있어
+            # 전투 정보 기록에 실려 오는 이름을 직접 보관한다
+            raw["aura_names"] = {str(a.get("ability")): a["name"] for e in full["combatant"]
+                                 for a in e.get("auras") or [] if a.get("ability") and a.get("name")}
         events.update(_slim_events(full))
     raw["events"] = events
+    if "aura_names" not in raw and same and cached.get("aura_names"):
+        raw["aura_names"] = cached["aura_names"]
     if "catalog" in need:
         old_probe = ((cached or {}).get("catalog") or {}).get("probe") if same else None
         raw["catalog"] = _catalog(wcl, code, fights, events, probe or old_probe)
@@ -480,7 +487,9 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
             done.append(r["code"])
             fresh_data = fresh_data or grown or refresh
         rk = C.DATA_DIR / "rankings.json"
-        pending = rk.exists() and json.loads(rk.read_text(encoding="utf-8")).get("pending")
+        rk_old = json.loads(rk.read_text(encoding="utf-8")) if rk.exists() else {}
+        # 사용량 부족으로 못 받은 순위는 3시간 간격으로만 다시 시도한다(30분마다 사용량을 다 쓰지 않도록)
+        pending = rk_old.get("pending") and time.time() - (rk_old.get("tried_at") or 0) >= RANK_RETRY_SECONDS
         if fresh_data or pending:   # 순위·올스타는 새 전투가 들어왔을 때만 다시 조회 (규칙만 바뀐 경우는 건너뜀)
             _extras(wcl, cfg)
     except WCLPointsError as e:
@@ -494,8 +503,17 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
 
 def _extras(wcl: WCL, cfg: dict) -> None:
     """길드 순위·개인 올스타. 랭킹이 열리기 전에는 비어 있는 것이 정상."""
-    from .metrics import roster_and_zones  # 순환 참조 방지
+    from .metrics import ZONE_ENCOUNTERS, roster_and_zones  # 순환 참조 방지
+    from . import roster as R
     names, zone_ids = roster_and_zones()
+    # 개인 올스타는 명단(본명단 + 예비)에 있는 사람만 조회한다. 로그에 한 번이라도 나온 전원을 조회하면
+    # 시간당 사용량을 다 써 버려 다른 수집까지 막힌다. 명단이 없을 때만 전원을 조회한다
+    ros = R.current(cfg)
+    keep = {R.norm(n) for n in (ros.get("names") or []) + (ros.get("bench") or [])}
+    if keep:
+        names = [n for n in names if R.norm(n) in keep]
+    zone_ids = [z for z in zone_ids if z in ZONE_ENCOUNTERS] or zone_ids     # 공격대만(던전 제외)
+    print(f"  순위·올스타 조회: {len(names)}명 × 공격대 {len(zone_ids)}곳")
     out = {"fetched_at": time.time(), "guild": {}, "players": {}, "errors": []}
     for z in zone_ids:
         q = """query($id:Int,$z:Int){ guildData{ guild(id:$id){ zoneRanking(zoneId:$z){
@@ -533,6 +551,7 @@ def _extras(wcl: WCL, cfg: dict) -> None:
         # 사용량이 떨어져 일부만 받았다 → 기존 순위를 지우지 않고 '다시 받을 것' 표시만 남긴다
         old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else out
         old["pending"] = True
+        old["tried_at"] = time.time()             # 다시 시도하는 간격을 두기 위한 기록
         path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
         raise WCLPointsError("순위·올스타 조회 중 시간당 사용량 소진")
     path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
