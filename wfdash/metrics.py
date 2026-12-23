@@ -80,6 +80,41 @@ ENCOUNTER_KO = {
 }
 
 
+# 한글 이름이 아직 없는 네임드의 영문 이름. 로그에 한 번도 나오지 않은 네임드를 진행표에 적을 때 쓴다.
+ENCOUNTER_EN = {3485: "Ravus and Darlissa", 3487: "Del'lynar Songwood", 3490: "Sonya Darkhollow"}
+
+
+def settle_roles(players: dict, pf: list[dict], overrides: dict) -> None:
+    """화면에 표시할 역할·특성을 정한다: 그 사람이 마지막으로 참여한 주에 더 많이 뛴 역할.
+
+    전투마다 특성을 바꾸는 사람(힐↔딜, 탱↔딜)이 '마지막 전투' 하나로 분류되지 않게 한다.
+    전투 수가 같으면 가장 최근 전투의 역할을 따른다. 전투별 판정(지수·물약 등)은 그 전투의 역할 그대로다."""
+    by_name: dict[str, list] = {}
+    for r in pf:
+        by_name.setdefault(r["name"], []).append(r)
+    for name, p in players.items():
+        rows = by_name.get(name) or []
+        if not rows:
+            continue
+        last_week = max(r["week"] for r in rows)
+        recent = [r for r in rows if r["week"] == last_week]        # pf 는 시간순이라 뒤쪽이 최근 전투
+        count: dict[str, int] = {}
+        for r in recent:
+            count[r["role"]] = count.get(r["role"], 0) + 1
+        top = max(count.values())
+        role = next(r["role"] for r in reversed(recent) if count[r["role"]] == top)
+        role = overrides.get(name) or role
+        specs: dict[str, int] = {}
+        for r in recent:
+            if r["role"] == role and r.get("spec"):
+                specs[r["spec"]] = specs.get(r["spec"], 0) + 1
+        p["role"] = role
+        if specs:
+            best = max(specs.values())
+            p["spec"] = next(r["spec"] for r in reversed(recent)
+                             if r["role"] == role and specs.get(r.get("spec")) == best)
+
+
 def duplicate_fights(raws: list[dict]) -> set:
     """같은 전투를 두 사람이 따로 올린 경우(같은 네임드, 시간이 거의 겹침) 한쪽만 남긴다.
     남기는 쪽: 전투가 더 많이 담긴 리포트. 돌려주는 값은 버릴 (리포트 코드, 전투 ID)."""
@@ -331,6 +366,22 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         auras: dict[tuple, set] = {}
         for e in ev.get("combatant") or []:
             auras[(fight_of(e), e.get("sourceID"))] = {_aura_id(a) for a in e.get("auras") or []}
+        # 무기 강화: 전투 시작 시점 장비 기록의 주무기 임시 마법부여(숫돌·오일·독 등)
+        wpn = {(fight_of(e), e.get("sourceID")): e.get("wpn") or [] for e in ev.get("combatant") or [] if "wpn" in e}
+        # 안전장치: 이 리포트 어디에도 임시 마법부여가 한 건도 없으면, 로그에 그 정보가 없는 것으로 보고 판정하지 않는다
+        wpn_known = any(w.get("te") for ws in wpn.values() for w in ws)
+        # 이름으로 판정하는 도핑(음식 등): 이 리포트에서 그 이름으로 찍힌 버프 ID 를 찾는다
+        cat_names = {int(k): str(v) for k, v in ((raw.get("catalog") or {}).get("names") or {}).items()
+                     if str(k).lstrip("-").isdigit()}
+        named: dict[str, set] = {}
+        named_seen: dict[str, bool] = {}
+        for rule in rules["consumables"]:
+            if rule["names"]:
+                want = {n.casefold() for n in rule["names"]}
+                ids_ = {i for i, n in cat_names.items() if n.strip().casefold() in want} | set(rule["spell_ids"])
+                named[rule["key"]] = ids_
+                # 안전장치: 리포트 전체에서 한 명도 걸려 있지 않으면(이름이 다른 언어로 찍혔을 수 있음) 판정하지 않는다
+                named_seen[rule["key"]] = any(ids_ & s for s in auras.values())
         cast_cnt: dict[tuple, int] = {}
         for e in ev.get("casts") or []:
             k = (fight_of(e), e.get("sourceID"), e.get("abilityGameID"))
@@ -513,6 +564,14 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                         continue
                     if rule["scope"] == "kill" and not kill:
                         continue                  # 처치한 전투에서만 판정하는 항목
+                    if rule["source"] == "temp_enchant":
+                        main = next((w for w in wpn.get((fid, pid)) or [] if w.get("s") == 15), None)
+                        cons[rule["key"]] = bool(main.get("te")) if (wpn_known and main) else None
+                        continue
+                    if rule["names"] and not rule["groups"]:
+                        cons[rule["key"]] = (any(i in have for i in named[rule["key"]])
+                                             if have is not None and named_seen[rule["key"]] else None)
+                        continue
                     if not rule["configured"] or have is None:
                         cons[rule["key"]] = None
                     elif rule["groups"]:
@@ -546,6 +605,11 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                         n += 1                    # 풀 직전에 마셔서 전투 시작 때 이미 걸려 있던 경우
                     uses[rule["key"]] = n
                 r["uses"] = uses
+                # 생존 수단(생명석·치유 물약·개인 생존기)을 한 번도 쓰지 않고 죽었는가.
+                # 본인에게 해당하는 항목이 설정돼 있고 사용 기록을 받은 경우에만 판정한다
+                defs = [uses[x["key"]] for x in rules["casts"] if x["category"] == "defensive" and x["key"] in uses]
+                known = [v for v in defs if v is not None]
+                r["nodef"] = (not any(v > 0 for v in known)) if (d and judge and known) else None
                 # 물약·룬 준수: 처치한 전투에서, 본인 직업에 해당하는 물약·룬 중 하나라도 1회 이상
                 comp = [uses[x["key"]] for x in rules["casts"] if x["compliance"] and x["key"] in uses]
                 if kill and comp:
@@ -586,6 +650,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                         flags.append("피할 수 있는 피해")
                     if d and d["t"] <= dur * th["early_death_pct"] / 100:
                         flags.append("이른 사망")
+                    if r["nodef"]:
+                        flags.append("생존 수단 미사용 사망")
                     for rule in rules["casts"]:
                         if rule["required"] and uses.get(rule["key"]) == 0:
                             flags.append(f"{rule['label']} 미사용")
@@ -657,6 +723,11 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                    "read_at": ros.get("read_at"), "url": ros.get("url"),
                    "missing": [n for n in ros["names"] if R.norm(n) not in seen]}
     used_weeks = {f["week"] for f in fights_out}
+    settle_roles(players, pf_out, overrides)
+    # 공격대별 전체 네임드 목록(진척도의 분모). 로그에 아직 나오지 않은 네임드도 포함한다
+    zone_bosses = {str(zid): [{"id": e, "name": ko_names.get(e) or (encounters.get(e) or {}).get("name_en")
+                               or ENCOUNTER_EN.get(e) or f"네임드 {e}"} for e in sorted(ids)]
+                   for zid, (_, ids) in ZONE_ENCOUNTERS.items()}
     dataset = {
         "meta": {
             "roster": roster_meta,
@@ -673,9 +744,13 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         "rules": rules_out,
         "rankings": {"guild": extras.get("guild") or {}, "players": allstars},
         "mech": mech_out,
+        "zone_bosses": zone_bosses,
     }
     C.DATA_DIR.mkdir(parents=True, exist_ok=True)
     (C.DATA_DIR / "dataset.json").write_text(json.dumps(dataset, ensure_ascii=False), encoding="utf-8")
+    # 규칙 후보(운영진용 별도 화면). 본 화면 데이터와 따로 둔다
+    from . import candidates
+    dataset["candidates"] = candidates.build(raws, rules, ko_names, dup, dataset["meta"]["generated_at"])
     return dataset
 
 

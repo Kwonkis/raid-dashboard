@@ -102,6 +102,10 @@ def normalize_rules(raw: dict | None) -> dict:
             debuff_ids = [int(x) for x in (r.get("debuff_ids") or [])]
             damage_ids = [int(x) for x in (r.get("damage_ids") or [])]
             ids.extend(i for i in debuff_ids + damage_ids if i not in ids)
+            # 이름으로 판정하는 규칙(음식처럼 같은 이름의 버프가 여러 ID로 찍히는 경우)과
+            # 장비 기록의 임시 마법부여로 판정하는 규칙(무기 강화)은 주문 ID 없이도 '설정됨'이다
+            names = [str(n).strip() for n in (r.get("names") or []) if str(n).strip()]
+            source = str(r.get("source") or "cast").lower()
             items.append({
                 "debuff_ids": debuff_ids, "damage_ids": damage_ids,
                 "type": str(r.get("type") or ""), "mistake": str(r.get("mistake") or "실수"),
@@ -114,11 +118,12 @@ def normalize_rules(raw: dict | None) -> dict:
                 "encounter_id": int(r.get("encounter_id") or 0),
                 "category": r.get("category") or "",
                 "required": bool(r.get("required", group == "consumables")),
-                "configured": bool(ids),
+                "configured": bool(ids) or bool(names) or source == "temp_enchant",
+                "names": names,
                 "groups": groups,
                 "match": "all" if str(r.get("match") or "any").lower() == "all" else "any",
                 # 사용 여부를 어디서 읽는가: cast(시전 기록) / buff(버프가 걸린 기록) / resource(자원 획득 기록)
-                "source": str(r.get("source") or "cast").lower(),
+                "source": source,
                 "classes": [str(c) for c in (r.get("classes") or [])],
                 "specs_exclude": [str(c) for c in (r.get("specs_exclude") or [])],
                 "compliance": bool(r.get("compliance", False)),
@@ -149,7 +154,9 @@ def group_sigs(rules: dict) -> dict:
     """수집 항목별 지문. 규칙이 바뀌면 지문이 달라진 항목만 다시 받는다(전체를 다시 받지 않는다)."""
     ids = lambda xs: ",".join(str(i) for i in sorted(xs))
     mech = rules.get("mechanics", [])
-    return {"combatant": "-", "interrupts": "-", "dispels": "-",          # 규칙과 무관한 항목
+    return {"combatant": "v2",                       # v2: 무기 임시 마법부여를 함께 보관
+            "catalog": "v1",                          # 규칙 후보용 목록(기술 이름, 시전·받은 피해 집계)
+            "interrupts": "-", "dispels": "-",        # 규칙과 무관한 항목
             "casts": ids(rule_ids(rules, "casts")),
             "buff_uses": ids(rule_ids(rules, "casts", "buff")),
             "resources": ids(rule_ids(rules, "casts", "resource")),

@@ -154,6 +154,9 @@ def _slim_tables(t: dict) -> dict:
     return out
 
 
+WEAPON_SLOTS = (15, 16, 17)
+
+
 POS_KEYS = ("timestamp", "fight", "sourceID", "x", "y", "resourceActor")     # 위치 기록은 필요한 값만 남긴다
 
 
@@ -169,6 +172,12 @@ def _slim_events(ev: dict) -> dict:
             if key == "combatant":
                 s["auras"] = [{"ability": a.get("ability") or a.get("abilityGameID") or a.get("guid")}
                               for a in e.get("auras") or []]
+                # 무기 칸(주무기 15, 보조 16, 원거리 17)의 아이템과 임시 마법부여(숫돌·오일·독 등)
+                gear = e.get("gear") if isinstance(e.get("gear"), list) else []
+                s["gear_n"] = len(gear)
+                s["wpn"] = [{"s": i, "id": it.get("id"), "te": it.get("temporaryEnchant") or 0}
+                            for i in WEAPON_SLOTS if i < len(gear)
+                            for it in [gear[i] if isinstance(gear[i], dict) else {}] if it.get("id")]
             slim.append(s)
         out[key] = slim
     return out
@@ -281,6 +290,101 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
     return out
 
 
+def _rows(table) -> list[dict]:
+    if not isinstance(table, dict):
+        return []
+    d = table.get("data", table)
+    return [e for e in ((d or {}).get("entries") or []) if isinstance(e, dict)] if isinstance(d, dict) else []
+
+
+def _ability_rows(table, with_hits: bool = False, limit: int = 60) -> list[dict]:
+    """기술별 표 → [{id, name, n(합계)[, hits]}], 큰 순서로 limit 개."""
+    out = []
+    for e in _rows(table):
+        i = e.get("guid") or e.get("gameID") or e.get("id")
+        if not i or not e.get("name"):
+            continue
+        row = {"id": i, "name": e.get("name"), "n": e.get("total") or 0}
+        if with_hits:
+            row["hits"] = e.get("hitCount")
+        out.append(row)
+    return sorted(out, key=lambda r: -(r["n"] or 0))[:limit]
+
+
+def _catalog(wcl: WCL, code: str, fights: list[dict], events: dict, probe: dict | None) -> dict:
+    """규칙 후보를 뽑기 위한 목록. 리포트마다 한 번만 받는다(실패해도 다시 받지 않고 사유를 남긴다).
+
+    names  : 전투 시작 버프·끊긴 주문의 이름 (ID → 이름)
+    pcasts : 공대원이 시전한 기술별 횟수 (생명석·물약·생존기 후보)
+    enc    : 네임드별 — ecasts 적이 시전을 마친 기술별 횟수(차단 후보), taken 공대가 받은 피해 기술별 합계(피할 수 있는 피해 후보)
+    """
+    out: dict = {"names": {}, "pcasts": [], "enc": {}, "errors": [], "probe": probe or {}}
+    enc_fights: dict[int, list[int]] = {}
+    for f in fights:
+        if f.get("encounterID"):
+            enc_fights.setdefault(f["encounterID"], []).append(f["id"])
+    all_ids = [i for ids in enc_fights.values() for i in ids]
+    if not all_ids:
+        return out
+
+    def ask(q: str, variables: dict, what: str) -> dict:
+        try:
+            data, errs = wcl.query(q, variables, tolerate=True)
+        except WCLPointsError:
+            raise
+        except WCLError as e:
+            out["errors"].append(f"{what}: {e}")
+            return {}
+        if errs:
+            out["errors"].append(f"{what}: {errs[0].get('message')}")
+        return (data.get("reportData") or {}).get("report") or {}
+
+    # 1) 이름: 지금 보관 중인 기록에 나오는 ID 만 추린다
+    want = {a.get("ability") for e in events.get("combatant") or [] for a in e.get("auras") or []}
+    want |= {e.get(k) for e in events.get("interrupts") or [] for k in ("abilityGameID", "extraAbilityGameID")}
+    want |= {e.get("extraAbilityGameID") for e in events.get("dispels") or []}
+    rep = ask(Q_ABILITIES, {"code": code}, "기술 이름")
+    for a in ((rep.get("masterData") or {}).get("abilities") or []):
+        if a.get("gameID") in want and a.get("name"):
+            out["names"][str(a["gameID"])] = a["name"]
+    # 2) 공대원 시전(기술별)
+    rep = ask("""query($code:String,$f:[Int]){ reportData{ report(code:$code){
+      pcasts: table(fightIDs:$f, dataType: Casts, viewBy: Ability) } } }""", {"code": code, "f": all_ids}, "공대원 시전")
+    out["pcasts"] = _ability_rows(rep.get("pcasts"), limit=400)
+    if rep.get("pcasts") is not None and not out["probe"].get("pcasts_entry"):
+        out["probe"]["pcasts_entry"] = (_rows(rep.get("pcasts")) or [None])[0]
+    # 3) 네임드별 적 시전·받은 피해(기술별). 한 번에 네임드 4개씩 묶는다
+    encs = sorted(enc_fights)
+    for i in range(0, len(encs), 4):
+        chunk = encs[i:i + 4]
+        parts = []
+        for e in chunk:
+            ids = ",".join(str(x) for x in enc_fights[e])
+            parts.append(f"ec_{e}: table(fightIDs:[{ids}], dataType: Casts, hostilityType: Enemies, viewBy: Ability)")
+            parts.append(f"tk_{e}: table(fightIDs:[{ids}], dataType: DamageTaken, viewBy: Ability)")
+        rep = ask("query($code:String){ reportData{ report(code:$code){ %s } } }" % "\n".join(parts),
+                  {"code": code}, f"네임드별 표({chunk[0]}~{chunk[-1]})")
+        for e in chunk:
+            out["enc"][str(e)] = {"ecasts": _ability_rows(rep.get(f"ec_{e}")),
+                                  "taken": _ability_rows(rep.get(f"tk_{e}"), with_hits=True)}
+            for key, alias in (("ecasts_entry", f"ec_{e}"), ("taken_entry", f"tk_{e}")):
+                if not out["probe"].get(key) and _rows(rep.get(alias)):
+                    out["probe"][key] = _rows(rep.get(alias))[0]
+    return out
+
+
+def _probe(full_events: dict) -> dict:
+    """응답 모양 확인용 표본: 첫 전투 정보(CombatantInfo)의 주무기 칸과 버프 한 개를 원본 그대로 남긴다."""
+    for e in full_events.get("combatant") or []:
+        gear = e.get("gear") if isinstance(e.get("gear"), list) else []
+        if gear:
+            return {"combatant_keys": sorted(e.keys()), "gear_len": len(gear),
+                    "gear_15": gear[15] if len(gear) > 15 else None,
+                    "aura_0": (e.get("auras") or [None])[0]}
+    first = (full_events.get("combatant") or [None])[0]
+    return {"combatant_keys": sorted(first.keys()) if isinstance(first, dict) else None, "gear_len": 0}
+
+
 EVENT_GROUPS = ("combatant", "interrupts", "dispels", "casts", "buff_uses", "resources",
                 "mech_debuffs", "mech_damage", "mech_pos", "avoid", "enemy_casts")
 
@@ -292,6 +396,8 @@ def stale_groups(cached: dict | None, rules: dict) -> set:
         return set(want)
     have, ev = raw_sigs(cached, rules), cached.get("events") or {}
     out = {k for k in EVENT_GROUPS if have.get(k) != want[k] or ev.get(k) is None}
+    if have.get("catalog") != want["catalog"] or not isinstance(cached.get("catalog"), dict):
+        out.add("catalog")
     sc = cached.get("scout")
     if have.get("scout") != want["scout"] or (want["scout"] and (sc is None or any(v is None for v in sc.values()))):
         out.add("scout")
@@ -319,11 +425,22 @@ def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | Non
         wcl, code, fight_ids, int(cfg["collect"]["fights_per_request"]))
     events = dict(cached.get("events") or {}) if same else {}
     todo = need & set(EVENT_GROUPS)
+    probe = None
     if todo:
         if same:
             print(f"    바뀐 항목만 다시 받음: {', '.join(sorted(todo))}")
-        events.update(_slim_events(_rule_events(wcl, code, fight_ids, end, rules, todo, fights)))
+        full = _rule_events(wcl, code, fight_ids, end, rules, todo, fights)
+        if full.get("combatant"):
+            probe = _probe(full)
+        events.update(_slim_events(full))
     raw["events"] = events
+    if "catalog" in need:
+        old_probe = ((cached or {}).get("catalog") or {}).get("probe") if same else None
+        raw["catalog"] = _catalog(wcl, code, fights, events, probe or old_probe)
+        if raw["catalog"]["errors"]:
+            print(f"::warning::{code} 규칙 후보 목록 일부 조회 실패: {'; '.join(raw['catalog']['errors'][:3])}")
+    else:
+        raw["catalog"] = cached.get("catalog") or {}
     if same and (cached.get("rankings") or {}).get("available"):
         raw["rankings"] = cached["rankings"]
     else:

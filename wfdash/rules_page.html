@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>규칙 후보 (운영진용)</title>
+<style>
+:root{ color-scheme: light; --page:#f9f9f9; --surface:#fff; --ink:#191919; --ink2:#666; --grid:#e7e7e7; --axis:#c2c2c2; --border:rgba(11,11,11,.10); --series:#257de0; --wash:rgba(37,125,224,.10); --chip:#f1f1f1; --good:#0aac23; }
+@media (prefers-color-scheme: dark){ :root{ color-scheme: dark; --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747; --border:rgba(255,255,255,.10); --series:#338ced; --wash:rgba(51,140,237,.14); --chip:#262626; } }
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}
+a{color:inherit}
+.wrap{max-width:1080px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:22px;margin:0 0 4px;font-weight:650}
+.sub{color:var(--ink2);font-size:13px;margin:0 0 14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px;min-width:0}
+.card h2{font-size:15px;margin:0 0 2px;font-weight:600}
+.card h3{font-size:13px;margin:14px 0 2px;font-weight:600}
+.note{color:var(--ink2);font-size:12px;margin:0 0 10px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 8px;text-align:left;border-bottom:1px solid var(--grid);white-space:nowrap;vertical-align:middle}
+th{color:var(--ink2);font-weight:500;font-size:12px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+code{font:12px ui-monospace,Consolas,monospace;background:var(--chip);padding:1px 6px;border-radius:4px;user-select:all}
+.chip{display:inline-block;background:var(--chip);border-radius:999px;padding:1px 8px;font-size:12px}
+.chip.in{background:var(--wash)}
+.bar{display:inline-block;height:8px;border-radius:0 4px 4px 0;background:var(--series);vertical-align:middle;margin-right:6px}
+label.t{font-size:13px;color:var(--ink2);display:inline-flex;gap:6px;align-items:center;margin-bottom:8px}
+.empty{color:var(--ink2);padding:14px 0}
+pre{background:var(--chip);padding:10px;border-radius:8px;overflow:auto;font-size:12px;margin:6px 0 0}
+details summary{cursor:pointer;color:var(--ink2);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>규칙 후보 <span style="font-weight:400;font-size:14px;color:var(--ink2)">운영진용</span></h1>
+  <p class="sub" id="sub"></p>
+  <div id="view"></div>
+</div>
+<script>
+const C = /*__CAND__*/null;
+function h(tag, attrs, ...kids){
+  const el = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs||{})){ if (v == null || v === false) continue; if (k === "class") el.className = v; else if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else if (k === "style") Object.assign(el.style, v); else el.setAttribute(k, v === true ? "" : v); }
+  for (const kid of kids.flat()){ if (kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return el;
+}
+const fmt = n => n == null ? "–" : Math.round(n).toLocaleString("ko-KR");
+const ZONE = {"Hyjal Summit":"하이잘 정상", "Barrow Deeps":"지하 심굴"};
+const yaml = r => h("code", null, `- ${r.id}`.padEnd(12) + `# ${r.name}`);
+const cls = r => r.cls ? h("span", {class:"chip in"}, r.cls) : h("span", {class:"chip"}, "미분류");
+let onlyNew = true;
+function table(head, rows){
+  const t = h("table"); t.append(h("thead", null, h("tr", null, head.map(c => h("th", {class:c.cls}, c.label)))));
+  const tb = h("tbody"); for (const r of rows) tb.append(h("tr", null, r.map((c,i) => h("td", {class:head[i].cls}, c)))); t.append(tb);
+  return h("div", {class:"scroll"}, t);
+}
+const pick = rows => onlyNew ? rows.filter(r => !r.cls) : rows;
+function render(){
+  const v = document.getElementById("view"); v.replaceChildren();
+  v.append(h("label", {class:"t"}, h("input", {type:"checkbox", checked: onlyNew, onchange: e => { onlyNew = e.target.checked; render(); }}), "아직 규칙에 없는 것만 보기"));
+  if (!C.with_catalog) v.append(h("div", {class:"card"}, h("div", {class:"empty"}, "후보 목록이 아직 수집되지 않았습니다. 다음 자동 실행(30분 이내) 뒤에 채워집니다. 그때까지는 이미 모인 기록(전투 시작 버프 ID, 차단 기록)만 이름 없이 표시됩니다.")));
+  if (C.errors.length) v.append(h("div", {class:"card"}, h("h2", null, "수집 중 실패한 조회"), h("p", {class:"note"}, "아래 항목은 값이 비어 있을 수 있습니다."), h("pre", null, C.errors.join("\n"))));
+
+  // 1) 무기 강화
+  const w = C.weapon, wt = w.with + w.without;
+  v.append(h("div", {class:"card"}, h("h2", null, "무기 강화 — 장비 기록 확인"),
+    h("p", {class:"note"}, "전투 시작 시점 주무기의 임시 마법부여(숫돌·오일·독 등) 유무입니다. '있음'이 한 건도 없는 리포트는 로그에 이 정보가 없는 것으로 보고 판정하지 않습니다."),
+    wt ? h("div", null, `있음 ${fmt(w.with)}건 · 없음 ${fmt(w.without)}건` + (w.no_main ? ` · 주무기 정보 없음 ${fmt(w.no_main)}건` : ""),
+        w.ids.length ? table([{label:"임시 마법부여 ID"},{label:"건수",cls:"num"}], w.ids.slice(0,20).map(x => [x.id, fmt(x.n)])) : null)
+      : h("div", {class:"empty"}, "장비 기록이 아직 수집되지 않았습니다.")));
+
+  // 2) 전투 시작 버프
+  const au = pick(C.auras);
+  v.append(h("div", {class:"card"}, h("h2", null, "전투 시작 시점에 걸려 있던 버프"),
+    h("p", {class:"note"}, `도핑(영약·비약·음식) 후보입니다. 보유율은 네임드 전투 참여 ${fmt(C.aura_slots)}건 중 그 버프가 걸려 있던 비율. 음식처럼 이름으로 판정하는 규칙은 rules.yaml 의 names 에 이름을 적습니다.`),
+    au.length ? table([{label:"버프"},{label:"보유",cls:"num"},{label:"보유율",cls:"num"},{label:"현재 분류"},{label:"rules.yaml 에 붙여 넣을 줄"}],
+      au.slice(0,120).map(r => [r.name, fmt(r.n), r.pct == null ? "–" : r.pct + "%", cls(r), yaml(r)])) : h("div", {class:"empty"}, "표시할 항목이 없습니다.")));
+
+  // 3) 공대원 시전
+  const pc = pick(C.pcasts), hint = pc.filter(r => r.hint), rest = pc.filter(r => !r.hint);
+  v.append(h("div", {class:"card"}, h("h2", null, "공대원이 시전한 기술"),
+    h("p", {class:"note"}, "생명석·치유 물약·개인 생존기 후보입니다. 이름에 물약·생명석·룬이 들어간 것을 먼저 보여 줍니다. 생존기는 직업별로 규칙을 나눠(classes) 적어야 해당 직업만 판정됩니다."),
+    pc.length ? h("div", null,
+      hint.length ? table([{label:"기술 (소모품으로 보이는 것)"},{label:"시전",cls:"num"},{label:"현재 분류"},{label:"rules.yaml 에 붙여 넣을 줄"}], hint.map(r => [r.name, fmt(r.n), cls(r), yaml(r)])) : null,
+      h("details", null, h("summary", null, `그 밖의 기술 ${rest.length}개 (시전 많은 순)`),
+        table([{label:"기술"},{label:"시전",cls:"num"},{label:"현재 분류"},{label:"rules.yaml 에 붙여 넣을 줄"}], rest.slice(0,200).map(r => [r.name, fmt(r.n), cls(r), yaml(r)]))))
+      : h("div", {class:"empty"}, "아직 수집되지 않았습니다.")));
+
+  // 4) 네임드별
+  const blocks = [];
+  for (const b of C.bosses){
+    const k = pick(b.kicks), t = pick(b.taken);
+    if (!k.length && !t.length) continue;
+    const mx = Math.max(...t.map(r => r.total), 1);
+    blocks.push(h("h3", null, `${ZONE[b.zone] || b.zone} · ${b.name}`, h("span", {style:{fontWeight:400, color:"var(--ink2)"}}, ` — 트라이 ${fmt(b.fights)}회 · 네임드 ID ${b.id}`)));
+    if (k.length) blocks.push(h("p", {class:"note"}, "끊긴 적 있는 적 주문 (차단 대상 후보). '끝까지 시전'이 놓친 횟수입니다."),
+      table([{label:"주문"},{label:"끊음",cls:"num"},{label:"끝까지 시전",cls:"num"},{label:"현재 분류"},{label:"rules.yaml 에 붙여 넣을 줄"}], k.map(r => [r.name, fmt(r.cut), fmt(r.done), cls(r), yaml(r)])));
+    if (t.length) blocks.push(h("p", {class:"note", style:{marginTop:"8px"}}, "공대가 받은 피해 (피할 수 있는 피해 후보). 평타와 공대 전체 피해도 섞여 있으니, 피할 수 있는 기술만 골라야 합니다."),
+      table([{label:"기술"},{label:"받은 피해"},{label:"비중",cls:"num"},{label:"적중",cls:"num"},{label:"현재 분류"},{label:"rules.yaml 에 붙여 넣을 줄"}],
+        t.map(r => [r.name, h("span", null, h("i", {class:"bar", style:{width: Math.round(r.total/mx*80) + "px"}}), fmt(r.total)), r.pct + "%", fmt(r.hits), cls(r), yaml(r)])));
+  }
+  v.append(h("div", {class:"card"}, h("h2", null, "네임드별 후보"), blocks.length ? blocks : h("div", {class:"empty"}, "표시할 항목이 없습니다.")));
+
+  if (C.probe && Object.keys(C.probe).length) v.append(h("div", {class:"card"}, h("details", null, h("summary", null, "수집 원본 표본 (응답 형식 확인용)"), h("pre", null, JSON.stringify(C.probe, null, 1)))));
+}
+document.getElementById("sub").replaceChildren(`갱신 ${C.generated_at} · 리포트 ${C.reports}개 중 ${C.with_catalog}개 수집됨 · 여기 나오는 것은 후보일 뿐이고, 판정에는 rules.yaml 에 적힌 것만 쓰입니다 · `, h("a", {href:"./"}, "대시보드로 돌아가기"));
+render();
+</script>
+</body>
+</html>
