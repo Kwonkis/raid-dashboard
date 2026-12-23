@@ -249,14 +249,21 @@ function rankedBars(items, unit){              // [{label, value}] 큰 순서
 const WEEKS = DS.weeks, LATEST = WEEKS.length ? WEEKS[WEEKS.length-1].key : null;
 const WL = Object.fromEntries(WEEKS.map(w => [w.key, w.label]));
 const ENC = Object.fromEntries(DS.encounters.map(e => [e.id, e]));
-// 고정 인원 명단: 본명단은 역할별로 위에, 예비 인원과 명단에 없는 참여자(용병·대타)는 아래에 따로 묶는다
+// 고정 인원 명단: 명단 인원은 역할별로 위에, 명단에 없는 참여자(용병·대타)는 아래에 따로 묶는다.
+// 편성표 배치로 본명단/예비를 나누는 설정(roster.split_bench)일 때만 '예비' 묶음이 생긴다
 const RM = DS.meta.roster || {active:false};
 const TIER = Object.fromEntries(DS.players.map(p => [p.name, !RM.active || p.roster !== false ? "" : p.bench ? "예비" : "명단 외"]));
 const grpOf = p => (TIER[p.name] ? TIER[p.name] + " · " : "") + ROLE[p.role];
-const rosterNote = () => !RM.active ? null : h("p", {class:"note"},
-  `고정 인원: ${RM.source === "forg" ? "forg.gg 편성표" : "저장해 둔 명단(config.yaml)"} 본명단 ${RM.count}명` + (RM.size && RM.size > RM.count ? ` (${RM.size}인 중 ${RM.size - RM.count}자리 비어 있음)` : "") +
-  (RM.bench ? ` · 예비 ${RM.bench}명` : "") + (RM.read_at ? ` · ${RM.read_at} 확인` : "") + ". 예비 인원과 명단에 없는 참여자는 아래에 따로 묶습니다" +
-  (RM.missing && RM.missing.length ? `. 본명단에 있지만 로그에 없는 이름: ${RM.missing.join(", ")}` : ""));
+const rosterNote = () => {
+  if (!RM.active) return null;
+  const src = RM.source === "forg" ? "forg.gg" : "저장해 둔 명단(config.yaml)";
+  const head = RM.bench
+    ? `고정 인원: ${src} 편성표 본명단 ${RM.count}명` + (RM.size && RM.size > RM.count ? ` (${RM.size}인 중 ${RM.size - RM.count}자리 비어 있음)` : "") + ` · 예비 ${RM.bench}명`
+    : `고정 인원: ${src} 등록 인원 ${RM.count}명`;
+  return h("p", {class:"note"}, head + (RM.read_at ? ` · ${RM.read_at} 확인` : "") +
+    (RM.bench ? ". 예비 인원과 명단에 없는 참여자는 아래에 따로 묶습니다" : ". 명단에 없는 참여자는 아래에 따로 묶습니다") +
+    (RM.missing && RM.missing.length ? `. 명단에 있지만 로그에 없는 이름: ${RM.missing.join(", ")}` : ""));
+};
 const MINF = DS.meta.thresholds.min_fight_seconds, PARSE = DS.meta.parses;
 const FDUR = Object.fromEntries(DS.fights.map(f => [f.report+"#"+f.fight, f.dur]));
 const judged = r => FDUR[r.report+"#"+r.fight] >= MINF;
