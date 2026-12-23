@@ -8,6 +8,10 @@
 #      match: any → 묶음 하나만 채워도 충족 (영약 1개 "또는" 비약 2개)
 #      match: all → 모든 묶음을 채워야 충족 (영약 1개 "그리고" 비약 2개)
 #  - scope: kill 이면 처치한 전투에서만 판정 (없으면 60초 이상 모든 트라이)
+#  - names 를 적으면: 주문 ID 대신 버프 이름으로 판정 (음식처럼 같은 이름이 여러 ID로 찍히는 경우).
+#      이름은 로그에 찍힌 그대로(대소문자·앞뒤 공백 무시) 일치해야 합니다. 후보는 대시보드의 '규칙 후보' 화면 참고
+#  - source: temp_enchant 이면: 장비 기록에서 주무기의 임시 마법부여(숫돌·오일·독 등) 유무로 판정
+#  - required: false 이면: 준비도 표에는 보이지만 '도핑 준수율'과 '도핑 누락' 표시에는 넣지 않음
 consumables:
   - key: flask
     label: 영약·비약 (처치)
@@ -40,12 +44,16 @@ consumables:
           - 1250940   # 올빼미의 비약
   - key: food
     label: 음식
-    spell_ids: []
+    names:
+      - 포만감
+      - Well Fed
     roles: [tank, healer, dps]
+    required: false           # 준수율에 넣으려면 true
   - key: weapon
     label: 무기 강화
-    spell_ids: []
+    source: temp_enchant
     roles: [tank, dps]
+    required: false           # 준수율에 넣으려면 true
 
 # 전투 중 사용했는지 보는 물약·기술
 #  source: 사용 여부를 어디서 읽는가
@@ -96,12 +104,23 @@ casts:
     specs_exclude: [Feral, Guardian, Enhancement, Retribution, Protection]
     roles: [healer, dps]
     compliance: true
+  # category: defensive 인 항목은 '생존 수단'으로 묶입니다. 사용 횟수를 따지지 않고,
+  # 죽은 전투에서 본인에게 해당하는 생존 수단을 한 번도 쓰지 않았는지만 봅니다(실수 탭 '생존 수단 없이 사망').
+  # 주문 ID 는 '규칙 후보' 화면의 '공대원이 시전한 기술'에서 골라 적습니다.
   - key: healthstone
     label: 생명석·치유 물약
     category: defensive
     spell_ids: []
     roles: [tank, healer, dps]
     required: false
+  # 개인 생존기는 직업마다 다르므로 직업별로 나눠 적습니다(classes 에 없는 직업은 그 항목으로 판정하지 않음).
+  # 예:
+  # - key: def_warrior
+  #   label: 생존기(전사)
+  #   category: defensive
+  #   classes: [Warrior]
+  #   spell_ids: [871]        # 방패의 벽
+  #   required: false
   - key: defensive
     label: 개인 생존기
     category: defensive
