@@ -282,9 +282,10 @@ function weekStat(name, wk, metric){
   const kills = rows.filter(r => r.kill);
   return avg((kills.length ? kills : rows).map(r => r[metric]));
 }
-function consRate(rows){                         // 도핑 준수율: 설정된 필수 규칙만
+const REQ_CONS = new Set(DS.rules.consumables.filter(c => c.required).map(c => c.key));
+function consRate(rows){                         // 도핑 준수율: 설정된 필수 규칙만 (required: false 인 음식·무기 강화 등은 표에만 표시)
   let ok = 0, all = 0;
-  for (const r of rows) if (judged(r)) for (const v of Object.values(r.cons)) if (v !== null){ all++; if (v) ok++; }
+  for (const r of rows) if (judged(r)) for (const [k, v] of Object.entries(r.cons)) if (v !== null && REQ_CONS.has(k)){ all++; if (v) ok++; }
   return all ? ok/all*100 : null;
 }
 function goPlayer(name){ state.player = name; state.tab = "player"; render(); scrollTo(0,0); }
@@ -300,13 +301,16 @@ function viewRaid(){
   if (!ZONES.some(z => z.id === state.zone)) state.zone = ZONES.length ? ZONES[0].id : null;
   const zid = state.zone, zone = ZONES.find(z => z.id === zid) || {id: null, name: "전체"};
   const encIn = id => DS.encounters.filter(e => zoneOf(e) === id);
+  // 공격대의 전체 네임드(로그에 아직 안 나온 네임드 포함). 목록을 모르는 공격대는 로그에 나온 네임드만 센다
+  const allIn = id => (DS.zone_bosses || {})[id] || null;
+  const totalIn = id => (allIn(id) || encIn(id)).length;
   const zEnc = new Set(encIn(zid).map(e => e.id));
   const zFights = DS.fights.filter(f => zEnc.has(f.enc));
   const killedAll = new Set(DS.fights.filter(f => f.kill).map(f => f.enc));
   if (ZONES.length > 1) root.append(h("div", {class:"seg", role:"group", "aria-label":"공격대 선택"}, ZONES.map(z => {
     const es = encIn(z.id), k = es.filter(e => killedAll.has(e.id)).length;
     return h("button", {"aria-pressed": String(z.id === zid), onclick: () => { state.zone = z.id; render(); }},
-      z.name, es.length ? h("small", null, `처치 ${k}/${es.length}`) : null);
+      z.name, es.length ? h("small", null, `처치 ${k}/${totalIn(z.id)}`) : null);
   })));
 
   // 상단 요약 — 선택한 공격대의 전투만. '이번 주'는 이 공격대를 마지막으로 간 주, 비교 대상은 그 전에 간 주
@@ -322,11 +326,11 @@ function viewRaid(){
   const act = w => avg(pW(w, r => r.kill && r.role === "dps").map(r => r.active));
   const pl = prev ? `${WL[prev]} 대비` : "";
   const d = (a, b, unit) => { if (b == null || a == null) return null; const v = Math.round((a-b)*10)/10; return v === 0 ? `${WL[prev]}와 같음` : `${pl} ${v > 0 ? "+" : ""}${fmt1(v)}${unit}`; };
-  const nEnc = zEnc.size || 1;
+  const nAll = totalIn(zid), nEnc = nAll || 1;
   const hero = h("div", {class:"card tile hero"}, h("div", {class:"label"}, `${zone.name} · ${WL[wk]} 처치 네임드`),
-    h("div", {class:"value"}, `${killedW.size} / ${zEnc.size}`),
+    h("div", {class:"value"}, `${killedW.size} / ${nAll}`),
     h("div", {class:"meter", style:{margin:"8px 0 4px"}}, h("i", {style:{width:(killedW.size/nEnc*100)+"%"}})),
-    h("div", {class:"delta"}, `누적 처치 ${killed.size} / ${zEnc.size} (로그에 등장한 네임드 기준)`));
+    h("div", {class:"delta"}, `누적 처치 ${killed.size} / ${nAll}` + (allIn(zid) ? " (공격대 전체 네임드 기준)" : " (로그에 등장한 네임드 기준)")));
   const c = cr(wk);
   const tiles = h("div", {class:"grid tiles"},
     tile("전멸 횟수", fmt(wipes(wk)), prev ? d(wipes(wk), wipes(prev), "회") : null),
@@ -366,7 +370,10 @@ function viewRaid(){
       ks.length ? mmss(Math.min(...ks.map(f => f.dur))) : "–",
       ks.length ? "–" : h("span", {style:{display:"flex", alignItems:"center", gap:"8px"}}, h("span", {class:"meter", style:{flex:"1"}}, h("i", {style:{width:(100-(best??100))+"%"}})), `남은 체력 ${fmt1(best)}%`)]};
   });
-  root.append(card(`네임드 진행 — ${zone.name}`, "행을 누르면 네임드별 화면으로 이동합니다",
+  // 아직 한 번도 도전하지 않은 네임드도 목록에 남긴다
+  for (const b of allIn(zid) || []) if (!zEnc.has(b.id))
+    rows.push({cells:[b.name, icon("na","미도전"), "–", "0", "0", "–", "–"]});
+  root.append(card(`네임드 진행 — ${zone.name}`, "행을 누르면 네임드별 화면으로 이동합니다" + (rows.some(r => !r.onclick) ? " (미도전 네임드는 기록이 없어 이동하지 않습니다)" : ""),
     rows.length ? dataTable([{label:"네임드"},{label:"상태"},{label:"첫 처치"},{label:"처치",cls:"num"},{label:"총 트라이",cls:"num"},{label:"최단 처치",cls:"num"},{label:"최고 진행(미처치)"}], rows)
       : h("div", {class:"empty"}, "이 공격대에서 수집된 전투가 없습니다.")));
 
@@ -609,7 +616,7 @@ function viewMiss(){
     noRule.length && blocks.length ? h("p", {class:"note", style:{marginTop:"12px"}}, "기믹 규칙이 아직 없는 네임드: " + noRule.join(", ")) : null));
 
   // 사망·활동 요약 (모든 공격대, 선택한 주차)
-  const head = [{label:"캐릭터"},{label:"트라이",cls:"num"},{label:"기믹 실수",cls:"num"},{label:"피할 수 있는 피해",cls:"num"},{label:"사망",cls:"num"},{label:"이른 사망",cls:"num"},{label:"저활동",cls:"num"},{label:"차단",cls:"num"},{label:"해제",cls:"num"}];
+  const head = [{label:"캐릭터"},{label:"트라이",cls:"num"},{label:"기믹 실수",cls:"num"},{label:"피할 수 있는 피해",cls:"num"},{label:"사망",cls:"num"},{label:"이른 사망",cls:"num"},{label:"생존 수단 없이 사망",cls:"num"},{label:"저활동",cls:"num"},{label:"차단",cls:"num"},{label:"해제",cls:"num"}];
   const body = []; let role = null;
   for (const p of DS.players){
     const rows = pfBy(r => r.name === p.name && inW(r) && judged(r));
@@ -617,10 +624,12 @@ function viewMiss(){
     if (grpOf(p) !== role){ role = grpOf(p); body.push({group: role}); }
     const av = rows[0].avoid_hits == null ? "미설정" : fmt(sum(rows.map(r => r.avoid_hits)));
     const cnt = f => rows.filter(r => r.flags.includes(f)).length;
-    body.push({cells:[nameCell(p), fmt(rows.length), fmt(sum(rows.map(r => r.mech_miss))), av, fmt(rows.filter(r => r.died).length), fmt(cnt("이른 사망")), fmt(cnt("저활동")), fmt(sum(rows.map(r => r.kicks))), fmt(sum(rows.map(r => r.dispels)))]});
+    // 생존 수단(생명석·치유 물약·생존기)을 한 번도 안 쓰고 죽은 횟수 / 판정할 수 있었던 사망 수
+    const nd = rows.filter(r => r.nodef != null), ndCell = !rows.some(r => r.died) ? "0" : !nd.length ? "미설정" : `${nd.filter(r => r.nodef).length}/${nd.length}`;
+    body.push({cells:[nameCell(p), fmt(rows.length), fmt(sum(rows.map(r => r.mech_miss))), av, fmt(rows.filter(r => r.died).length), fmt(cnt("이른 사망")), ndCell, fmt(cnt("저활동")), fmt(sum(rows.map(r => r.kicks))), fmt(sum(rows.map(r => r.dispels)))]});
   }
   root.append(card("사망·활동 요약 — " + (wk === "all" ? "전체 기간" : WL[wk]),
-    `모든 공격대 합계. 전투 ${th.min_fight_seconds}초 이상 트라이만 집계. 저활동 기준: 딜러 ${th.active_pct_min.dps}% · 힐러 ${th.active_pct_min.healer}% · 탱커 ${th.active_pct_min.tank}% 미만. 이른 사망: 전투 앞 ${th.early_death_pct}% 안에 사망`,
+    `모든 공격대 합계. 전투 ${th.min_fight_seconds}초 이상 트라이만 집계. 저활동 기준: 딜러 ${th.active_pct_min.dps}% · 힐러 ${th.active_pct_min.healer}% · 탱커 ${th.active_pct_min.tank}% 미만. 이른 사망: 전투 앞 ${th.early_death_pct}% 안에 사망. 생존 수단 없이 사망: 그 전투에서 생명석·치유 물약·개인 생존기를 한 번도 쓰지 않고 죽은 횟수 / 판정한 사망 수`,
     rosterNote(), body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
   return root;
 }
@@ -650,7 +659,8 @@ document.title = DS.meta.guild + " 공대 대시보드";
 document.getElementById("subtitle").replaceChildren(`${DS.meta.faction} · ${DS.meta.region} ${DS.meta.server.toUpperCase()} · 갱신 ${DS.meta.generated_at} · `, h("a", {href: DS.meta.guild_url, target:"_blank", rel:"noopener"}, "와우로그 길드 페이지"));
 document.getElementById("demo").hidden = !DS.meta.demo;
 document.getElementById("foot").replaceChildren("자료: Warcraft Logs 공개 로그. 판정 기준과 주문 목록은 운영진이 rules.yaml 과 config.yaml 로 관리합니다. 원본 표(CSV): ",
-  ...[["weekly","주차 요약"],["fights","전투"],["player_fights","인원별 전투"],["deaths","사망"]].flatMap(([f,t],i) => [i ? " · " : "", h("a", {href:`data/${f}.csv`}, t)]));
+  ...[["weekly","주차 요약"],["fights","전투"],["player_fights","인원별 전투"],["deaths","사망"]].flatMap(([f,t],i) => [i ? " · " : "", h("a", {href:`data/${f}.csv`}, t)]),
+  " · ", h("a", {href:"rules.html"}, "규칙 후보(운영진용)"));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
 render();
 </script>
