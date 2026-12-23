@@ -12,6 +12,7 @@
 #      이름은 로그에 찍힌 그대로(대소문자·앞뒤 공백 무시) 일치해야 합니다. 후보는 대시보드의 '규칙 후보' 화면 참고
 #  - source: temp_enchant 이면: 장비 기록에서 주무기의 임시 마법부여(숫돌·오일·독 등) 유무로 판정
 #  - required: false 이면: 준비도 표에는 보이지만 '도핑 준수율'과 '도핑 누락' 표시에는 넣지 않음
+#  - classes / specs_exclude: 해당 직업만 판정 / 적은 특성은 판정에서 제외 (비우면 제한 없음)
 consumables:
   - key: flask
     label: 영약·비약 (처치)
@@ -31,6 +32,7 @@ consumables:
         spell_ids:
           - 17538     # 살쾡이의 비약
           - 17038     # 눈사태일족 화주
+          - 16323     # 마력의 부적 (힘)
           - 11405     # 상급 힘
           - 11334     # 상급 민첩
           - 17539     # 상급 신비의 비약
@@ -42,17 +44,27 @@ consumables:
           - 1250948   # 상급 마법사의 피 비약
           - 1250972   # 자연 강화의 비약
           - 1250940   # 올빼미의 비약
+          - 1250986   # 회색곰의 비약
+          - 1250920   # 결사단원의 비약
+          - 11371     # 아서스의 선물
+          - 1250944   # 하급 마법사의 피 비약
+          - 1310077   # 신성한 힘 비약
+          - 1250941   # 현자의 비약
+
+  # 음식은 효과가 15 이상인 것만 인정합니다. 로그에는 효과 수치가 없어 '포만감' 버프의 ID 로 구분하므로,
+  # 인정할 포만감의 ID 만 spell_ids 에 적습니다(비어 있으면 '미설정'으로 표시).
+  # 로그에서 본 포만감 계열 ID: 1248422, 1248406, 1249519 (본인 확인) /
+  #   추정 후보: 1249520, 1248420, 1249927, 1249523, 19710, 18264, 1249926 — '규칙 후보' 화면에서 이름 확인
   - key: food
     label: 음식
-    names:
-      - 포만감
-      - Well Fed
+    spell_ids: [19710, 1248422,1249520, 1248406, 1249927, 1248420, 1249519, 1249523]
     roles: [tank, healer, dps]
     required: false           # 준수율에 넣으려면 true
   - key: weapon
     label: 무기 강화
     source: temp_enchant
     roles: [tank, dps]
+    specs_exclude: [Enhancement]   # 고양 주술사는 임시 무기 마법부여를 할 수 없음
     required: false           # 준수율에 넣으려면 true
 
 # 전투 중 사용했는지 보는 물약·기술
@@ -88,10 +100,31 @@ casts:
     source: buff
     spell_ids:
       - 1251932   # 일급 주문 작렬 물약
-    classes: [Mage, Warlock, Priest, Druid, Shaman]
-    specs_exclude: [Feral, Guardian, Enhancement]
     roles: [dps]
     compliance: true
+  - key: frenzy_potion
+    label: 일급 광기의 물약
+    category: potion
+    source: buff
+    spell_ids:
+      - 1251940   # 일급 광기의 물약
+    roles: [dps]
+    compliance: true
+  - key: beast_potion
+    label: 야수 사냥의 물약
+    category: potion
+    source: buff
+    spell_ids:
+      - 1252559   # 야수 사냥의 물약
+    roles: [dps]
+    compliance: true
+  - key: mender_potion
+    label: 상급 치유사의 물약
+    category: potion
+    source: buff
+    spell_ids:
+      - 1251946   # 상급 치유사의 물약
+    roles: [healer]
   - key: rune_mana
     label: 룬·마나 물약
     category: potion
