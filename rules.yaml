@@ -192,6 +192,11 @@ must_interrupt:
 #  type: dispel_count → 그 네임드 전투의 해제 횟수(잘한 점 탭). exclude_mistakes_of 에 적은 기믹의 실수 해제는 뺍니다
 #  type: add_damage → 쫄 딜(넴드가 아닌 적에게 준 피해) 순위(잘한 점 탭). 넴드는 로그가 'Boss'로 분류한 적입니다.
 #      분류가 틀리면 boss_names: [로그의 영어 이름, …] 으로 직접 지정합니다. boss_count 는 분류 정보가 없을 때만 씁니다
+#  type: interrupt_count → spell_ids 에 적은 적 주문을 끊은 횟수 순위(잘한 점 탭)
+#  type: death_by → names 에 적은 기술(로그의 영어 이름)에 죽은 사람(실수 탭)
+#  type: cooldown_use → spell_ids 의 쿨기를 언제 썼는지. early_seconds 안에 쓰면 실수 탭,
+#      after_target(적의 영어 이름 일부)이 등장한 뒤 after_seconds 안에 쓰면 잘한 점 탭. spell_labels 는 화면에 보일 이름
+#  type: cast_missing → classes 직업이 spell_ids 기술을 그 전투에서 한 번도 안 쓰면 실수 탭
 #  top: 잘한 점 탭에서 몇 위까지 보여 줄지(기본 3, 동률은 함께 표시). 잘한 점 항목 전부에 적용됩니다
 #  type: scout → 규칙을 만들기 전 자료 수집용. 그 네임드의 디버프·받은 피해·시전(위치)·적 버프·준 피해 기록을
 #      통째로 받아 둡니다. (기록이 커서 규칙을 확정한 뒤에는 지웁니다. 화면에는 표시되지 않습니다)
@@ -303,3 +308,95 @@ mechanics:
     quick_seconds: 1          # 잘한 점: 첫 피해 뒤 1초 안에 이동(구역 이탈 포함)
     mistake: 3초 내 이동 없음
     praise: 1초 내 이동
+
+  # ── 2026-12-24 추가(2차): 카스리스·월식의 여사제 중 지금 기록만으로 되는 항목 ──────────────────
+  # 카스리스(Kathris the Haunted) — 잘한 점: 절규 차단 순위 / 쫄 딜 순위 / 해제 순위
+  - key: kathris_shriek_kicks
+    label: 절규 차단            # Shriek
+    encounter_id: 3346
+    type: interrupt_count
+    spell_ids: [1269546]
+    praise: 차단 횟수
+  - key: kathris_adds
+    label: 쫄 딜
+    encounter_id: 3346
+    type: add_damage
+    praise: 쫄 딜
+    boss_count: 1
+  - key: kathris_dispels
+    label: 해제
+    encounter_id: 3346
+    type: dispel_count
+    praise: 해제 횟수
+
+  # 월식의 여사제(로그 이름: Anara Chillwind) — 잘한 점: 해제 순위 / 실수: 별똥별에 사망
+  - key: anara_dispels
+    label: 해제
+    encounter_id: 3341
+    type: dispel_count
+    praise: 해제 횟수
+  - key: anara_starfall_death
+    label: 별똥별             # Starfall
+    encounter_id: 3341
+    type: death_by
+    names: [Starfall]
+    mistake: 사망
+
+  # 심연의 가랄리스 — 쿨기 사용 시점. 가랄리스의 체력이 다 닳으면 카스리스가 등장하므로 쿨기는 그때 쓴다
+  #   실수: 전투 시작 10초 안에 쿨기 사용 / 잘한 점: 카스리스 등장 뒤 10초 안에 쿨기 사용
+  - key: gharalis_cooldowns
+    label: 쿨기
+    encounter_id: 3345
+    type: cooldown_use
+    early_seconds: 10
+    mistake: 시작 10초 내 사용
+    after_target: Kathris     # 로그의 적 이름에 이 글자가 들어 있으면 그 적이 처음 맞은 시각을 '등장'으로 본다
+    after_seconds: 10
+    praise: 카스리스 등장 때 사용
+    spell_ids: [12328, 1719, 13750, 13877, 14177, 12042, 12043, 3045, 10060, 1251940, 1251932, 1259799, 18288]
+    spell_labels:
+      12328: 죽음의 소원
+      1719: 무모한 희생
+      13750: 아드레날린 촉진
+      13877: 폭풍의 칼날
+      14177: 냉혈
+      12042: 신비의 마법 강화
+      12043: 정신 집중
+      3045: 속사
+      10060: 마력 주입
+      1251940: 상급 광란 물약
+      1251932: 상급 주문 작렬 물약
+      1259799: 엘룬의 빛
+      18288: 저주 증폭
+    # 사용 장신구는 주문 ID 를 확인한 뒤 위 두 목록에 추가합니다
+
+  # 카스리스 — 실수: 냉기의 덫을 한 번도 안 쓴 사냥꾼, 진동의 토템을 한 번도 안 쓴 주술사
+  - key: kathris_frost_trap
+    label: 냉기의 덫            # Frost Trap
+    encounter_id: 3346
+    type: cast_missing
+    classes: [Hunter]
+    spell_ids: [13809]
+    mistake: 시전 없음
+  - key: kathris_tremor_totem
+    label: 진동의 토템          # Tremor Totem
+    encounter_id: 3346
+    type: cast_missing
+    classes: [Shaman]
+    spell_ids: [8143]
+    mistake: 시전 없음
+
+  # ── 자료 수집(2026-12-24, 2차): 아래 세 네임드의 나머지 항목 기준을 실제 기록으로 정하기 위한 임시 항목 ──
+  #    기준이 확정되면 지웁니다.
+  - key: scout_gharalis
+    label: (자료 수집) 심연의 가랄리스 — 악취나는 독기, 쿨기 사용 시점
+    encounter_id: 3345        # Gharalis the Abyssal
+    type: scout
+  - key: scout_kathris
+    label: (자료 수집) 카스리스 — 영혼의 사슬, 냉기의 덫·진동의 토템
+    encounter_id: 3346        # Kathris the Haunted
+    type: scout
+  - key: scout_anara
+    label: (자료 수집) 월식의 여사제 — 달의 징표, 붕괴하는 별
+    encounter_id: 3341        # Anara Chillwind
+    type: scout
