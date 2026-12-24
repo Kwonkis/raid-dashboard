@@ -77,7 +77,7 @@ ENCOUNTER_KO = {
     3337: "정상 수호자 반달라르", 3338: "늙은 암울잠복자", 3339: "잃어버린 시간의 대대", 3340: "실베스트리스 더스크송",
     3341: "월식의 여사제", 3342: "장로 민데렐", 3343: "추적자 스틸윈드", 3344: "부패의 고대정령",
     3345: "심연의 가랄리스", 3346: "카스리스", 3347: "가시의 의회", 3348: "꿈에 속박된 나이서스", 3349: "야생왕",
-    3489: "공포직조자 칼리스", 3486: "장로 엉킨발톱", 3491: "서리울음", 3483: "슬픔의 샘", 3484: "아메트락스",
+    3489: "칼락스", 3486: "장로 엉킨발톱", 3491: "한기포효", 3483: "슬픔의 샘", 3484: "아메트락스",
 }
 
 
@@ -607,7 +607,7 @@ MELEE_CLASSES, MELEE_SPECS = ("Warrior", "Rogue"), ("Enhancement", "Feral", "Ret
 BLAME_KO = {"Warrior": "전사", "Rogue": "도적", "Hunter": "사냥꾼", "Mage": "마법사", "Warlock": "흑마법사", "Priest": "사제",
             "Paladin": "성기사", "Druid": "드루이드", "Shaman": "주술사", "Balance": "조화 드루이드",
             "Enhancement": "고양 주술사", "Elemental": "정기 주술사", "Shadow": "암흑 사제", "Feral": "야성 드루이드",
-            "Subtlety": "잠행 도적", "Combat": "전투 도적", "Assassination": "암살 도적", "Retribution": "징벌 성기사"}
+            "Subtlety": "잠행 도적", "Restoration": "회복 드루이드·주술사", "Combat": "전투 도적", "Assassination": "암살 도적", "Retribution": "징벌 성기사"}
 
 
 def _fight_kind(pid: int, actors: dict, roles: dict) -> dict:
