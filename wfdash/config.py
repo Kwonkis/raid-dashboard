@@ -88,6 +88,9 @@ SCORING_DEFAULT = {
     "mistake_dispeller": 0.3,                   # '본진에서 풀림'에서 해제한 사람으로 잡힌 1건을 몇 건으로 셀지(해제를 많이 할수록 불리해서 낮게)
     "shared": 0.1, "shared_cap": 1.5,           # 공동 귀책: 그 디버프·버프를 가장 적게 지운 귀책자만, 1건당 / 항목당 상한
     "min_tries_pct": 50,                        # 그 주 트라이의 이 비율(%) 이상 뛴 사람만 순위에 올린다
+    # 합계 점수가 이 값 이하이면 줄 색을 바꾸고 딱지를 붙인다(0 으로 두면 표시하지 않음)
+    "warn_below": 50, "warn_label": "보완 필요",
+    "alert_below": 20, "alert_label": "기준 미달",
 }
 
 
@@ -96,7 +99,10 @@ def load_scoring(path: Path | None = None) -> dict:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
     out = dict(SCORING_DEFAULT)
     for k, v in ((raw or {}).get("scoring") or {}).items():
-        if k in out and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+        if k in ("warn_label", "alert_label"):
+            if str(v or "").strip():
+                out[k] = str(v).strip()[:12]
+        elif k in out and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
             out[k] = float(v)
     return out
 
@@ -168,6 +174,10 @@ def normalize_rules(raw: dict | None) -> dict:
                 # add_damage·heal_target: 로그의 영어 이름으로 대상을 지정한다(예: ["Wild Spirit"])
                 "target_names": [str(n).strip() for n in (r.get("target_names") or []) if str(n).strip()],
                 "bottom_exclude_melee": bool(r.get("bottom_exclude_melee", False)),   # 낮은 순위 비교에서 근접 딜러 제외
+                # 낮은 순위 비교에서 뺄 특성(그 전투의 특성, 로그의 영어 이름. 예: [Feral, Subtlety]) — 잘한 점 순위에는 영향 없음
+                "bottom_exclude_specs": [str(c) for c in (r.get("bottom_exclude_specs") or [])],
+                # cooldown_use: '시작하자마자 사용'(실수) 판정에서만 뺄 기술 ID — 등장 때 사용(잘한 점)에는 그대로 센다
+                "early_exclude_ids": [int(x) for x in (r.get("early_exclude_ids") or [])],
                 "bottom": int(r.get("bottom") or 0),
                 "bottom_roles": [str(x).lower() for x in (r.get("bottom_roles") or ["dps"])],
                 "boss_names": [str(n).strip() for n in (r.get("boss_names") or []) if str(n).strip()],

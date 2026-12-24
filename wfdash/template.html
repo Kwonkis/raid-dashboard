@@ -17,6 +17,7 @@
   --good:#3fbf5a; --warn:#fbb315; --crit:#f07a6a;
   --hit:#ff9466; --hit-ink:#ffa37a; --hit-bg:#3a1d12; --low:#8fcbff; --low-bg:#10283d; --blame:#c9a4ff; --blame-bg:#2a1d40;
   --desc:#241c12; --desc-ink:#d8cbb0; --r1-bg:#f0c24a; --r1-ink:#2a1d00; --r2-bg:#3a2e20; --r2-ink:#efe6d2;
+  --warn-ink:#ffc94d; --warn-bg:#3d2e08; --warn-row:rgba(251,179,21,.09); --alert-ink:#ff8f80; --alert-bg:#47160f; --alert-row:rgba(240,90,70,.16);
   --display:"Noto Serif KR","Nanum Myeongjo","Batang",serif;
 }
 :root[data-theme="light"]{            /* 오른쪽 위 단추로 '밝게'를 고른 경우 */
@@ -28,6 +29,7 @@
   --good:#1a8f34; --warn:#b97a00; --crit:#c8372d;
   --hit:#b8451c; --hit-ink:#9c3a16; --hit-bg:#fbe3d6; --low:#0b5aa8; --low-bg:#dcebfa; --blame:#6a3fb0; --blame-bg:#ece2fa;
   --desc:#f6ecd2; --desc-ink:#4a3b22; --r1-bg:#f0c24a; --r1-ink:#2a1d00; --r2-bg:#eadfc6; --r2-ink:#4a3b22;
+  --warn-ink:#8a5a00; --warn-bg:#fbe7b0; --warn-row:rgba(240,170,20,.14); --alert-ink:#a8281c; --alert-bg:#f9d3cc; --alert-row:rgba(200,55,45,.12);
 }
 [hidden]{display:none !important}
 *{box-sizing:border-box}
@@ -163,6 +165,12 @@ footer{color:var(--ink2);font-size:12px;margin-top:20px}
 .sc.who{align-items:flex-start}
 .sc b{font-size:15px;font-variant-numeric:tabular-nums}
 .ref{font-size:11.5px;color:var(--ink2);font-weight:400;white-space:nowrap}
+.tot{display:inline-flex;align-items:center;gap:10px;justify-content:flex-end}
+.flag{font-size:11.5px;font-weight:700;border-radius:4px;padding:2px 7px;white-space:nowrap}
+.flag.warn{color:var(--warn-ink);background:var(--warn-bg)} .flag.alert{color:var(--alert-ink);background:var(--alert-bg)}
+.score tr.warn td{background:var(--warn-row)} .score tr.alert td{background:var(--alert-row)}
+.score tr.warn .total{color:var(--warn-ink)} .score tr.alert .total{color:var(--alert-ink)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 8px 4px 0;color:var(--ink2);font-size:12px}
 .score tr.top td{background:var(--chip)}
 .rkc{display:inline-flex;align-items:center;gap:6px;justify-content:flex-end;font-weight:700}
 .star path{stroke-width:1;stroke-linejoin:round}
@@ -792,7 +800,7 @@ function goodValues(r, mine){                       // 잘한 점 항목 하나�
 //  택틱: 항목마다 순위대로 점수를 준다 — 잘한 점 1위 +item_top, 한 순위 내려갈 때마다 item_step 씩 줄어 0 까지.
 //        실수는 가장 많이 한 사람이 −item_top, 같은 식으로 0 까지. 모두 더한 값으로 줄을 세워 1위 tactics 점, 한 순위마다 rank_step 씩 낮춘다
 function raidScores(zEnc, wk){
-  const W = Object.assign({tactics:50, log:20, ready:30, item_top:3, item_step:0.15, rank_step:2, mistake_dispeller:0.3, shared:0.1, shared_cap:1.5, min_tries_pct:50}, DS.meta.scoring || {});
+  const W = Object.assign({tactics:50, log:20, ready:30, item_top:3, item_step:0.15, rank_step:2, mistake_dispeller:0.3, shared:0.1, shared_cap:1.5, min_tries_pct:50, warn_below:50, warn_label:"보완 필요", alert_below:20, alert_label:"기준 미달"}, DS.meta.scoring || {});
   const inZ = r => r.week === wk && zEnc.has(r.enc);
   const pf = DS.pf.filter(inZ), plays = (DS.plays || []).filter(inZ), mech = (DS.mech || []).filter(inZ);
   const allTries = new Set(pf.map(r => r.report+"#"+r.fight)).size;
@@ -836,7 +844,8 @@ function raidScores(zEnc, wk){
     if (r.type === "add_damage" && r.bottom > 0){
       const g = {};
       for (const m of mine){ if (m.verdict !== "adds" || !r.bottom_roles.includes((PL[m.name] || {}).role) || (m.role && !r.bottom_roles.includes(m.role))
-          || (r.bottom_exclude_melee && (m.melee == null ? isMelee(PL[m.name]) : m.melee))) continue;
+          || (r.bottom_exclude_melee && (m.melee == null ? isMelee(PL[m.name]) : m.melee))
+            || (r.bottom_exclude_specs || []).includes(m.spec || (PL[m.name] || {}).spec)) continue;
         const x = (g[m.name] = g[m.name] || {name:m.name, n:0, fights:0}); x.n += m.n; x.fights++; }
       const all = Object.values(g).map(x => ({...x, avg: x.n / x.fights})).sort((a,b) => a.avg - b.avg || a.name.localeCompare(b.name));
       all.forEach((x,i) => { x.rank = i && all[i-1].avg === x.avg ? all[i-1].rank : i + 1; });
@@ -894,16 +903,21 @@ function scoreCard(zone, wk, zEnc){
     const tactTip = hasRule ? [`택틱 ${fmt(x.sTact)}점 — 공대 ${x.tRank}위`, `가점 +${fmt2(x.plus)} (${x.plusIn.length}개 항목) · 감점 −${fmt2(x.minus)} (${x.minusIn.length}개 항목)`,
       ...(x.plusIn.length ? ["가점이 큰 항목", ...top(x.plusIn, "+")] : []), ...(x.minusIn.length ? ["감점이 큰 항목", ...top(x.minusIn, "−")] : [])] : null;
     const readyTip = [`준비도 ${fmt1(x.sReady)} / ${fmt(W.ready)}`, ...cons.map(c => { const a = x.cons[c.key]; return `${c.label} ${a && a[1] ? a[0] + "/" + a[1] : "해당 없음"}`; })];
-    return {cls: x.rank <= 3 ? "top" : null, cells:[
+    // 합계가 낮은 줄: 색과 딱지로 함께 알린다(색만으로 구분하지 않는다)
+    const lv = W.alert_below > 0 && x.total <= W.alert_below ? "alert" : W.warn_below > 0 && x.total <= W.warn_below ? "warn" : null;
+    return {cls: lv || (x.rank <= 3 ? "top" : null), cells:[
       h("span", {class:"rkc"}, starIcon(x.rank), fmt(x.rank)),
       h("div", {class:"sc who"}, h("span", null, whoCell(x.name)), h("small", {class:"ref"}, `참여 ${x.tries}/${allTries} 트라이`)),
-      h("b", {class:"total"}, fmt1(x.total)),
+      h("span", {class:"tot"}, lv ? h("span", {class:"flag " + lv}, lv === "alert" ? W.alert_label : W.warn_label) : null, h("b", {class:"total"}, fmt1(x.total))),
       hasRule ? tip(h("div", {class:"sc", tabindex:0}, h("b", null, fmt(x.sTact)), h("small", {class:"ref"}, `잘한 점 +${fmt1(x.plus)} · 실수 −${fmt1(x.minus)} · ${x.tRank}위`)), tactTip) : cell("–", "기믹 규칙 없음"),
       cell(fmt1(x.sLog), x.parse == null ? "파스 기록 없음" : `파스 평균 ${fmt1(x.parse)}`),
       tip(h("div", {class:"sc", tabindex:0}, h("b", null, fmt1(x.sReady)), h("small", {class:"ref"}, x.ready == null ? "판정 항목 없음" : `충족률 ${Math.round(x.ready * 100)}%`)), readyTip)]};
   });
   return h("section", {class:"card intro score"}, h("div", {class:"ihead"}, h("h2", null, title), btn), desc,
-    dataTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:`점수 (${fmt(tot)})`,cls:"num"},{label:`택틱 (${fmt(W.tactics)})`,cls:"num"},{label:`로그 (${fmt(W.log)})`,cls:"num"},{label:`준비도 (${fmt(W.ready)})`,cls:"num"}], body));
+    dataTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:`점수 (${fmt(tot)})`,cls:"num"},{label:`택틱 (${fmt(W.tactics)})`,cls:"num"},{label:`로그 (${fmt(W.log)})`,cls:"num"},{label:`준비도 (${fmt(W.ready)})`,cls:"num"}], body),
+    W.warn_below > 0 || W.alert_below > 0 ? h("p", {class:"legend"},
+      W.warn_below > 0 ? h("span", null, h("span", {class:"flag warn"}, W.warn_label), ` ${fmt(W.warn_below)}점 이하`) : null,
+      W.alert_below > 0 ? h("span", null, h("span", {class:"flag alert"}, W.alert_label), ` ${fmt(W.alert_below)}점 이하`) : null) : null);
 }
 function viewMiss(){
   const wk = state.week, inW = r => wk === "all" || r.week === wk, th = DS.meta.thresholds;
@@ -962,7 +976,8 @@ function viewMiss(){
         const g = {};
         // 그 전투에서의 역할(m.role)과 화면에 표시되는 역할이 모두 비교 대상일 때만 센다 — 그 전투에서 힐·탱을 한 딜러는 빠진다
         for (const m of mine){ if (m.verdict !== "adds" || !r.bottom_roles.includes((PL[m.name] || {}).role) || (m.role && !r.bottom_roles.includes(m.role))
-            || (r.bottom_exclude_melee && (m.melee == null ? isMelee(PL[m.name]) : m.melee))) continue;
+            || (r.bottom_exclude_melee && (m.melee == null ? isMelee(PL[m.name]) : m.melee))
+            || (r.bottom_exclude_specs || []).includes(m.spec || (PL[m.name] || {}).spec)) continue;
           const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0}); x.n += m.n; x.total += m.total; x.fights++; }
         const all = Object.values(g).map(x => ({...x, avg: x.n / x.fights})).sort((a,b) => a.avg - b.avg || a.name.localeCompare(b.name));
         all.forEach((x,i) => { x.rank = i && all[i-1].avg === x.avg ? all[i-1].rank : i + 1; });

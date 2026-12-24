@@ -606,14 +606,15 @@ MELEE_CLASSES, MELEE_SPECS = ("Warrior", "Rogue"), ("Enhancement", "Feral", "Ret
 # 귀책 설명에 쓰는 직업·특성 이름(rules.yaml 에는 로그의 영어 이름으로 적는다)
 BLAME_KO = {"Warrior": "전사", "Rogue": "도적", "Hunter": "사냥꾼", "Mage": "마법사", "Warlock": "흑마법사", "Priest": "사제",
             "Paladin": "성기사", "Druid": "드루이드", "Shaman": "주술사", "Balance": "조화 드루이드",
-            "Enhancement": "고양 주술사", "Elemental": "정기 주술사", "Shadow": "암흑 사제", "Feral": "야성 드루이드"}
+            "Enhancement": "고양 주술사", "Elemental": "정기 주술사", "Shadow": "암흑 사제", "Feral": "야성 드루이드",
+            "Subtlety": "잠행 도적", "Combat": "전투 도적", "Assassination": "암살 도적", "Retribution": "징벌 성기사"}
 
 
 def _fight_kind(pid: int, actors: dict, roles: dict) -> dict:
     """그 전투에서의 역할과 근접 여부. 딜 순위를 비교할 때 '그 전투에서 딜러였는지'를 가리는 데 쓴다
     (화면에 표시되는 역할은 최근 주 기준이라, 어떤 전투에서는 힐러였던 사람이 딜러로 표시될 수 있다)."""
     role, spec = roles.get(pid) or (None, "")
-    return {"role": role, "melee": (actors.get(pid) or {}).get("subType") in MELEE_CLASSES or spec in MELEE_SPECS}
+    return {"role": role, "spec": spec, "melee": (actors.get(pid) or {}).get("subType") in MELEE_CLASSES or spec in MELEE_SPECS}
 
 
 def _boss_targets(rule: dict, enc: int, mech_tg: dict, enc_of_fight: dict, npcs: dict) -> tuple:
@@ -1024,6 +1025,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                              pops=[round((t - f["startTime"]) / 1000.0, 1) for t in pops])
                     for e in mine_c:
                         t_s = ((e.get("timestamp") or 0) - f["startTime"]) / 1000.0
+                        if rule["early"] and t_s <= rule["early"] and e["abilityGameID"] in rule["early_exclude_ids"]:
+                            continue                    # 시작 쿨기 판정에서 뺀 기술(예: 남에게 걸어 주는 마력 주입)
                         if rule["early"] and t_s <= rule["early"]:
                             play(rule, "cd", e["sourceID"], round(t_s, 1), "early", spell=sname(e["abilityGameID"]))
                             mech_blame.setdefault(e["sourceID"], []).append(f"{rule['label']} {rule['mistake']}")
@@ -1316,10 +1319,12 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         elif r["type"] == "add_damage":
             named = bool(r["target_names"])
             noun = r["label"] if named else "쫄 딜"
+            ex_specs = "·".join(BLAME_KO.get(x, x) for x in r["bottom_exclude_specs"])
             who_cmp = "·".join(ROLE_KO[x] for x in r["bottom_roles"] if x in ROLE_KO) \
-                      + ("(근접 딜러 제외)" if r["bottom_exclude_melee"] else "")
+                      + ("(근접 딜러 제외)" if r["bottom_exclude_melee"] else f"({ex_specs} 제외)" if ex_specs else "")
             r_out.update({"bottom": r["bottom"], "bottom_roles": r["bottom_roles"], "mistake": r["mistake"],
-                          "bottom_exclude_melee": r["bottom_exclude_melee"], "noun": noun, "named": named, "desc_bad":
+                          "bottom_exclude_melee": r["bottom_exclude_melee"], "bottom_exclude_specs": r["bottom_exclude_specs"],
+                          "noun": noun, "named": named, "desc_bad":
                           f"{who_cmp}끼리 비교한 {noun}의 아래쪽 순위입니다. "
                           "참여한 트라이 수가 다르면 불리하지 않도록 트라이당 평균으로 순위를 매깁니다."
                           + (" 대상이 나오지 않은 트라이는 세지 않습니다." if named else "")
@@ -1344,7 +1349,10 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                           "spells": [r["spell_labels"].get(i) or f"#{i}" for i in r["spell_ids"]],
                           "desc_bad": f"rules.yaml 에 적어 둔 쿨기 {n_sp}종 가운데 하나라도 전투 시작 {r['early']:g}초 안에 쓰면 "
                                       f"'{r['mistake']}'으로 봅니다. 전투가 시작되기 전에 쓴 것은 로그에 전투 기록으로 남지 않아 "
-                                      "잡히지 않습니다." if r["early"] else "",
+                                      "잡히지 않습니다."
+                                      + (" 이 판정에서 빼는 기술: " + ", ".join(r["spell_labels"].get(i) or f"#{i}"
+                                                                         for i in r["early_exclude_ids"]) + "."
+                                         if r["early_exclude_ids"] else "") if r["early"] else "",
                           "desc_good": f"대상이 등장한 뒤 {r['after']:g}초 안에(등장 {r['before']:g}초 전부터) 쿨기를 쓴 횟수입니다. "
                                        "등장 시각은 그 적에게 실제 피해가 들어가기 시작한 시각으로 봅니다(한 전투에 여러 번 등장하면 "
                                        "매번 셉니다). 등장 전에 전멸한 트라이는 세지 않습니다."
