@@ -266,7 +266,8 @@ PHASE_GAP = 15000                                           # 적이 이만큼(m
 
 
 def _mech_track(wcl: WCL, code: str, fights: list[dict], rules: dict, events: dict, players: set) -> tuple:
-    """이동 판정·대상 전환 판정·쫄 딜 집계에 쓸 기록을 받는다. → (위치 기록, 공격 기록, 대상별 피해, 적 목록, 등장 구간)
+    """이동 판정·대상 전환 판정·쫄 딜 집계에 쓸 기록을 받는다.
+    → (위치 기록, 공격 기록, 대상별 피해, 적 목록, 등장 구간, NPC 치유)
 
     - 위치 기록(mech_track): 디버프에 걸린 사람의, 걸리기 3초 전 ~ 풀린 뒤 3초 사이 위치.
       위치는 '그 사람의 기록이 찍힌 순간'에만 알 수 있어 시전·받은 피해·받은 치유 기록을 모두 모은다.
@@ -274,20 +275,24 @@ def _mech_track(wcl: WCL, code: str, fights: list[dict], rules: dict, events: di
     - 대상별 피해(mech_targets): 쫄 딜을 보는 네임드 전투에서 (전투, 사람, 적)별 피해 합계. 소환수의 피해는 주인에게 합친다.
     - 적 목록(npcs): {적 id: {name, gameID, subType}} — subType 이 "Boss" 인 적을 넴드로 본다.
     - 등장 구간(mech_phases): 적마다 실제 피해가 들어가기 시작한 시각들 — '그 적이 등장했을 때 쿨기를 썼는지'에 쓴다.
+    - NPC 치유(mech_heals): 공대원이 아닌 대상(아군 NPC)이 받은 치유를 (전투, 치유한 사람, 대상)별로 합친 것.
     전투 전체를 받은 뒤 필요한 구간·합계만 남기므로 저장되는 양은 작다. 필요한 디버프·버프 기록이 없으면 전부 None."""
     plan = track_plan(rules)
     enc_of = {f["id"]: f.get("encounterID") for f in fights}
     move_ids = [f["id"] for f in fights if f.get("encounterID") in plan["move"]]
     swap_ids = [f["id"] for f in fights if f.get("encounterID") in plan["swap"]]
     add_ids = [f["id"] for f in fights if f.get("encounterID") in plan["adds"]]
-    if not move_ids and not swap_ids and not add_ids:
-        return [], [], [], {}, []
+    heal_ids = [f["id"] for f in fights if f.get("encounterID") in plan["heals"]]
+    name_ids = {f["id"] for f in fights if f.get("encounterID") in plan["names"]}
+    if not move_ids and not swap_ids and not add_ids and not heal_ids and not name_ids:
+        return [], [], [], {}, [], []
     deb, ebf = events.get("mech_debuffs"), events.get("mech_ebuffs")
-    if (move_ids and deb is None) or (swap_ids and ebf is None):
-        return None, None, None, None, None
+    if (move_ids and deb is None) or ((swap_ids or name_ids) and ebf is None):
+        return None, None, None, None, None, None
     mech = [r for r in rules.get("mechanics") or [] if r["configured"]]
     ts = lambda e: e.get("timestamp") or 0
-    end = max(f["endTime"] for f in fights if f["id"] in set(move_ids) | set(swap_ids) | set(add_ids))
+    end = max(f["endTime"] for f in fights
+              if f["id"] in set(move_ids) | set(swap_ids) | set(add_ids) | set(heal_ids) | name_ids)
 
     # 1) 이동 판정 구간: (전투, 사람) → [(시작, 끝)]
     deb_ids: dict[int, set] = {}
@@ -361,10 +366,9 @@ def _mech_track(wcl: WCL, code: str, fights: list[dict], rules: dict, events: di
     acts.sort(key=ts)
 
     # 3) 대상별 피해 합계(쫄 딜). 적 목록·소환수 주인은 한 번의 질의로 받는다(실패하면 넴드 구분을 피해량 순위로 대신한다)
-    targets, npcs = [], {}
-    if add_ids:
-        phases = []
-        owner: dict[int, int] = {}
+    targets, npcs, phases, heals = [], {}, [], []
+    owner: dict[int, int] = {}
+    if add_ids or heal_ids or name_ids:
         try:
             data, _ = wcl.query(Q_ACTORS, {"code": code})
             md = ((data.get("reportData") or {}).get("report") or {}).get("masterData") or {}
@@ -375,6 +379,7 @@ def _mech_track(wcl: WCL, code: str, fights: list[dict], rules: dict, events: di
             raise
         except (WCLError, KeyError, TypeError) as e:
             print(f"::warning::{code} 적·소환수 목록 조회 실패 — 넴드는 피해량 순위로 가립니다: {e}")
+    if add_ids:
         add_set, agg, hits = set(add_ids), {}, {}
         for e in done:
             src = e.get("sourceID")
@@ -393,9 +398,31 @@ def _mech_track(wcl: WCL, code: str, fights: list[dict], rules: dict, events: di
             tt.sort()
             starts = [t for i, t in enumerate(tt) if i == 0 or t - tt[i - 1] >= PHASE_GAP]
             phases.append({"fight": f, "t": tgt, "starts": starts})
-        used = {str(x["t"]) for x in targets}
-        npcs = {k: v for k, v in npcs.items() if k in used}
-    return pos, acts, targets, npcs, (phases if add_ids else [])
+    # 4) 아군 NPC 가 받은 치유 합계(지정한 대상을 누가 얼마나 치유했는지). 초과 치유는 amount 에 들어 있지 않다
+    if heal_ids:
+        heal_set, hagg = set(heal_ids), {}
+        try:
+            healed = wcl.events(code, heal_ids, end, "Healing")
+        except WCLPointsError:
+            raise
+        except WCLError as e:                       # 이 항목만 비워 두고(다음 실행에서 다시 받음) 나머지 기록은 살린다
+            print(f"::warning::{code} NPC 치유 기록 조회 실패 — 해당 항목은 '미확인'으로 표시됩니다: {e}")
+            healed = None
+        for e in healed or []:
+            src = e.get("sourceID")
+            pid = src if src in players else owner.get(src)
+            tgt = e.get("targetID")
+            if e.get("fight") not in heal_set or pid is None or tgt is None or tgt in players or tgt in owner:
+                continue
+            amt = int(e.get("amount") or 0)
+            if amt > 0:
+                hagg[(e["fight"], pid, tgt)] = hagg.get((e["fight"], pid, tgt), 0) + amt
+        heals = None if healed is None else \
+            [{"fight": f, "p": pid, "t": tgt, "a": a} for (f, pid, tgt), a in sorted(hagg.items())]
+    used = {str(x["t"]) for x in targets} | {str(x["t"]) for x in heals or []} \
+        | {str(e.get("targetID")) for e in ebf or [] if e.get("fight") in name_ids}   # 버프가 걸린 적(넴드인지 가릴 때)
+    npcs = {k: v for k, v in npcs.items() if k in used}
+    return pos, acts, targets, npcs, phases, heals
 
 
 def _rankings(wcl: WCL, code: str, kill_ids: list[int]) -> dict:
@@ -593,8 +620,14 @@ def stale_groups(cached: dict | None, rules: dict) -> set:
         out.add("catalog")
     # 기믹 전후의 위치·공격 기록: 규칙이 바뀌었거나, 바탕이 되는 디버프·적 버프 기록을 다시 받아야 하면 함께 다시 받는다
     if have.get("mech_track") != want["mech_track"] or ev.get("mech_track") is None or ev.get("mech_acts") is None \
-            or ev.get("mech_targets") is None or ev.get("mech_phases") is None \
+            or ev.get("mech_targets") is None or ev.get("mech_phases") is None or ev.get("mech_heals") is None \
             or out & {"mech_debuffs", "mech_ebuffs"}:
+        out.add("mech_track")
+    # 적 이름으로 가리는 항목(대상 지정 딜·NPC 치유·넴드에게 걸린 버프)이 있는데 적 목록이 비어 있으면, 지난번에
+    # 적 목록 조회가 실패한 것이므로 다시 받는다
+    plan = track_plan(rules)
+    if not cached.get("npcs") and (ev.get("mech_targets") or ev.get("mech_heals")
+                                   or (plan["names"] and ev.get("mech_ebuffs"))):
         out.add("mech_track")
     sc = cached.get("scout")
     if have.get("scout") != want["scout"] or (want["scout"] and (sc is None or any(v is None for v in sc.values()))):
@@ -638,8 +671,8 @@ def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | Non
     if "mech_track" in need:
         players = {a["id"] for a in (base.get("masterData") or {}).get("actors") or [] if a.get("type") == "Player"}
         try:
-            events["mech_track"], events["mech_acts"], events["mech_targets"], npcs, events["mech_phases"] = \
-                _mech_track(wcl, code, fights, rules, events, players)
+            events["mech_track"], events["mech_acts"], events["mech_targets"], npcs, events["mech_phases"], \
+                events["mech_heals"] = _mech_track(wcl, code, fights, rules, events, players)
             if npcs is not None:
                 raw["npcs"] = npcs
         except WCLPointsError:
@@ -647,7 +680,7 @@ def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | Non
         except WCLError as e:
             print(f"::warning::{code} 기믹 위치·공격 기록 조회 실패 — 해당 기믹은 '미확인'으로 표시됩니다: {e}")
             events["mech_track"], events["mech_acts"], events["mech_targets"] = None, None, None
-            events["mech_phases"] = None
+            events["mech_phases"], events["mech_heals"] = None, None
     elif same and cached.get("npcs"):
         raw["npcs"] = cached["npcs"]
     raw["events"] = events

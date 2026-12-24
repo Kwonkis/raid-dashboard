@@ -139,6 +139,14 @@ def normalize_rules(raw: dict | None) -> dict:
                 "blame_classes": [str(c) for c in (r.get("blame_classes") or [])],
                 "blame_specs": [str(c) for c in (r.get("blame_specs") or [])],
                 "unverified": bool(r.get("unverified", False)),         # 실제 기록으로 검증하기 전(인원별 합계에 넣지 않음)
+                # 여러 명이 함께 책임지는 항목은 기본으로 인원별 '기믹 실수' 합계에 넣지 않는다(true 로 두면 넣는다)
+                "personal_total": bool(r.get("personal_total", False)),
+                # hit_count: 한 번의 시전이 피해 기록 여러 개로 찍히는 기술은 이 시간(초) 안에 이어진 기록을 한 번으로 센다
+                "merge": float(r.get("merge_seconds") or 0),
+                "only_bosses": bool(r.get("only_bosses", False)),      # enemy_buff_hold: 넴드에게 걸린 것만 본다(쫄 제외)
+                # add_damage·heal_target: 로그의 영어 이름으로 대상을 지정한다(예: ["Wild Spirit"])
+                "target_names": [str(n).strip() for n in (r.get("target_names") or []) if str(n).strip()],
+                "bottom_exclude_melee": bool(r.get("bottom_exclude_melee", False)),   # 낮은 순위 비교에서 근접 딜러 제외
                 "bottom": int(r.get("bottom") or 0),
                 "bottom_roles": [str(x).lower() for x in (r.get("bottom_roles") or ["dps"])],
                 "boss_names": [str(n).strip() for n in (r.get("boss_names") or []) if str(n).strip()],
@@ -158,7 +166,8 @@ def normalize_rules(raw: dict | None) -> dict:
                 "category": r.get("category") or "",
                 "required": bool(r.get("required", group == "consumables")),
                 "configured": bool(ids) or bool(names) or source == "temp_enchant" or bool(enemy_buff_ids)
-                              or mtype in ("dispel_count", "add_damage", "interrupt_count"),
+                              or mtype in ("dispel_count", "add_damage", "interrupt_count")
+                              or (mtype == "heal_target" and bool(r.get("target_names"))),
                 "names": names,
                 "groups": groups,
                 "match": "all" if str(r.get("match") or "any").lower() == "all" else "any",
@@ -197,18 +206,23 @@ def track_plan(rules: dict) -> dict:
             "swap": sorted({r["encounter_id"] for r in mech if r["type"] == "swap_target"}),
             # 대상별 피해: 쫄 딜 순위, 그리고 '어떤 적이 등장한 시각'(그 적이 처음 맞은 시각)을 쓰는 쿨기 판정
             "adds": sorted({r["encounter_id"] for r in mech if r["type"] == "add_damage"
-                            or (r["type"] == "cooldown_use" and r["after_target"])})}
+                            or (r["type"] == "cooldown_use" and r["after_target"])}),
+            # 아군 NPC 가 받은 치유: 지정한 대상을 누가 얼마나 치유했는지(type: heal_target)
+            "heals": sorted({r["encounter_id"] for r in mech if r["type"] == "heal_target"}),
+            # 적 이름·분류만 필요한 네임드: '넴드에게 걸린 버프만 본다'(only_bosses)
+            "names": sorted({r["encounter_id"] for r in mech if r["type"] == "enemy_buff_hold" and r["only_bosses"]})}
 
 
 def track_sig(rules: dict) -> str:
     """위치·공격 기록(mech_track, mech_acts)의 지문. 대상 기믹이 없으면 빈 문자열."""
     plan = track_plan(rules)
-    if not plan["move"] and not plan["swap"] and not plan["adds"]:
+    if not any(plan.values()):
         return ""
     ids = lambda xs: ",".join(str(i) for i in sorted(xs))
     mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["type"] in ("move_after", "swap_target")]
-    return "v4|m:%s|s:%s|a:%s|d:%s|e:%s|w:%s" % (             # v2: 대상별 피해(쫄 딜), v4: 적이 맞기 시작한 시각들
-        ids(plan["move"]), ids(plan["swap"]), ids(plan["adds"]), ids({i for r in mech for i in r["debuff_ids"]}),
+    return "v5|m:%s|s:%s|a:%s|h:%s|n:%s|d:%s|e:%s|w:%s" % (   # v2: 대상별 피해(쫄 딜), v4: 적이 맞기 시작한 시각들, v5: NPC 치유
+        ids(plan["move"]), ids(plan["swap"]), ids(plan["adds"]), ids(plan["heals"]), ids(plan["names"]),
+        ids({i for r in mech for i in r["debuff_ids"]}),
         ids({i for r in mech for i in r["enemy_buff_ids"]}),
         ",".join(sorted({f"{r['window']:g}" for r in mech if r["type"] == "swap_target"})))
 
