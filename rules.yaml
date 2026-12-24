@@ -194,6 +194,15 @@ must_interrupt:
 #      분류가 틀리면 boss_names: [로그의 영어 이름, …] 으로 직접 지정합니다. boss_count 는 분류 정보가 없을 때만 씁니다
 #  type: interrupt_count → spell_ids 에 적은 적 주문을 끊은 횟수 순위(잘한 점 탭)
 #  type: death_by → names 에 적은 기술(로그의 영어 이름)에 죽은 사람(실수 탭)
+#  type: cast_count → spell_ids 기술을 쓴 횟수 순위(잘한 점 탭)
+#  type: tick_over → 풀어 줘야 하는 디버프. 걸린 사람이 min_ticks 번 이상 틱 피해를 받으면 귀책자에게 한 건씩(실수 탭)
+#  type: enemy_buff_hold → 적에게 걸리면 지워야 하는 버프. hold_seconds 이상 유지되거나, tick_heal_ids 의 치유 틱이
+#      min_ticks 번 이상 들어가면 귀책자에게 한 건씩(실수 탭)
+#      귀책자: blame_names(캐릭터 이름, 띄어쓰기 무시·앞부분만 적어도 됨), blame_classes(직업), blame_specs(그 전투의 특성)
+#      unverified: true → 화면에 '(검증 전)'으로 표시하고 인원별 '기믹 실수' 합계에는 넣지 않습니다
+#  hit_count 에 roles 를 적으면 그 역할만 셉니다(예: roles: [healer, dps] → 탱커 제외)
+#  interrupt_count 에 spell_ids 를 비워 두면 그 네임드 전투의 차단 전체를 셉니다
+#  add_damage 에 bottom: 3 을 적으면 실수 탭에 '쫄 딜 낮은 순위'(bottom_roles 끼리, 기본 딜러)도 표시합니다
 #  type: cooldown_use → spell_ids 의 쿨기를 언제 썼는지. early_seconds 안에 쓰면 실수 탭,
 #      after_target(적의 영어 이름 일부)이 등장한 뒤 after_seconds 안에 쓰면 잘한 점 탭. spell_labels 는 화면에 보일 이름
 #  type: cast_missing → classes 직업이 spell_ids 기술을 그 전투에서 한 번도 안 쓰면 실수 탭
@@ -468,3 +477,168 @@ mechanics:
     quick_seconds: 1
     mistake: 2초 내 이동 없음
     praise: 1초 내 이동
+
+  # ── 2026-12-24 추가(4차): 민데렐·스틸윈드·가시의 의회·니투스·야생왕 중 지금 기록만으로 되는 항목 ──────
+  #   (기술 이름은 로그의 영어 이름과 맞춰 본 것입니다. 틀린 것이 있으면 damage_ids 를 고칩니다)
+  # 장로 민데렐
+  - key: minderel_lunar_rage
+    label: 달의 분노            # Lunar Rage
+    encounter_id: 3342
+    type: hit_count
+    roles: [healer, dps]      # 탱커 제외
+    damage_ids: [1306811, 1306794]
+    mistake: 맞음
+  - key: minderel_cyclone
+    label: 태풍의 바람          # Cyclonic Winds
+    encounter_id: 3342
+    type: hit_count
+    damage_ids: [1289941]
+    mistake: 맞음
+  - key: minderel_dispels
+    label: 해제
+    encounter_id: 3342
+    type: dispel_count
+    praise: 해제 횟수
+
+  # 추적자 스틸윈드
+  - key: stillwind_blades
+    label: 불타는 칼날·한기의 칼날   # Burning Blade, Chilling Blade
+    encounter_id: 3343
+    type: hit_count
+    roles: [healer, dps]      # 탱커 제외
+    damage_ids: [1294269, 1294273]
+    mistake: 맞음
+  - key: stillwind_multishot
+    label: 일제 사격            # Multi-Shot
+    encounter_id: 3343
+    type: hit_count
+    damage_ids: [1289053]
+    mistake: 맞음
+  - key: stillwind_freezing_arrow
+    label: 얼음의 화살          # Freezing Arrow
+    encounter_id: 3343
+    type: hit_count
+    damage_ids: [1288847]
+    mistake: 맞음
+
+  # 가시의 의회 — 잘한 점: 차단 횟수 / 해제 횟수 / 평정의 사격 횟수
+  - key: council_kicks
+    label: 차단
+    encounter_id: 3347
+    type: interrupt_count     # spell_ids 없음 = 차단 전체
+    praise: 차단 횟수
+  - key: council_dispels
+    label: 해제
+    encounter_id: 3347
+    type: dispel_count
+    praise: 해제 횟수
+  - key: council_tranq
+    label: 평정의 사격          # Tranquilizing Shot
+    encounter_id: 3347
+    type: cast_count
+    spell_ids: [19801]
+    praise: 시전 횟수
+
+  # 꿈에 속박된 니투스 — 쫄 딜: 높은 순위는 잘한 점 탭, 낮은 순위(딜러끼리)는 실수 탭
+  - key: nythus_adds
+    label: 쫄 딜
+    encounter_id: 3348
+    type: add_damage
+    praise: 쫄 딜
+    mistake: 쫄 딜 낮음
+    boss_count: 1
+    bottom: 3
+    bottom_roles: [dps]
+
+  # 야생왕
+  - key: wildking_chain_lightning
+    label: 연쇄 번개            # Chain Lightning
+    encounter_id: 3349
+    type: hit_count
+    roles: [healer, dps]      # 탱커 제외
+    damage_ids: [1269904]
+    mistake: 맞음
+  - key: wildking_savage_slam
+    label: 야만적인 격돌        # Savage Slam
+    encounter_id: 3349
+    type: hit_count
+    damage_ids: [1269877]
+    mistake: 맞음
+  - key: wildking_dispels
+    label: 해제
+    encounter_id: 3349
+    type: dispel_count
+    praise: 해제 횟수
+
+  # ── 2026-12-24 추가(5차): 귀책 항목. 실제 기록으로 검증하기 전이라 unverified: true 로 둡니다 ──────────
+  # 가시의 의회 — 맹공격(Tiger's Fury)이 2초 이상 유지 → 사냥꾼·조화 드루이드 귀책
+  - key: council_tigers_fury
+    label: 맹공격
+    encounter_id: 3347
+    type: enemy_buff_hold
+    enemy_buff_ids: [1289238]
+    hold_seconds: 2
+    blame_classes: [Hunter]
+    blame_specs: [Balance]
+    mistake: 2초 이상 유지
+    unverified: true
+  # 대규모 곤충떼(Mass Insect Swarm)를 4틱 이상 맞음 → 조 째즈·야수 야생 귀책
+  - key: council_insect_swarm
+    label: 대규모 곤충떼
+    encounter_id: 3347
+    type: tick_over
+    debuff_ids: [1289133]
+    damage_ids: [1289133]
+    min_ticks: 4
+    blame_names: [조 째즈, 야수 야생]
+    mistake: 4틱 이상 방치
+    unverified: true
+  # 달빛섬광(Moonfire)을 2틱 이상 맞음 → 섬세한 터치·밀키 츄·도도 미 귀책
+  - key: council_moonfire
+    label: 달빛섬광
+    encounter_id: 3347
+    type: tick_over
+    debuff_ids: [1280468]
+    damage_ids: [1280468]
+    min_ticks: 2
+    blame_names: [섬세한 터치, 밀키 츄, 도도 미]
+    mistake: 2틱 이상 방치
+    unverified: true
+  # 적에게 걸린 회복(Rejuvenation)이 3틱 이상 들어간 뒤에야 지워짐 → 섬세한 터치·밀키 츄·마대전자·조 째즈·고양 주술사 귀책
+  - key: council_rejuvenation
+    label: 회복
+    encounter_id: 3347
+    type: enemy_buff_hold
+    enemy_buff_ids: [1280564]
+    tick_heal_ids: [1280564]
+    min_ticks: 3
+    blame_names: [섬세한 터치, 밀키 츄, 마대전자, 조 째즈]
+    blame_specs: [Enhancement]
+    mistake: 3틱 이상 방치
+    unverified: true
+  # 야생왕 — 악성 종양(Malignancy)을 2틱 이상 맞음 → 조 째즈·야수 야생 귀책
+  - key: wildking_malignancy
+    label: 악성 종양
+    encounter_id: 3349
+    type: tick_over
+    debuff_ids: [1269624]
+    damage_ids: [1269624]
+    min_ticks: 2
+    blame_names: [조 째즈, 야수 야생]
+    mistake: 2틱 이상 방치
+    unverified: true
+
+  # ── 자료 수집(2026-12-24, 3차): 나머지 항목의 기준을 실제 기록으로 정하기 위한 임시 항목 ──
+  #    네임드마다 전투 4개만 받습니다(처치한 전투 먼저). 기준이 확정되면 지웁니다.
+  - key: scout_minderel
+    label: (자료 수집) 장로 민데렐 — 쫄 딜 대상, 알라로 치유
+    encounter_id: 3342
+    type: scout
+  - key: scout_council
+    label: (자료 수집) 가시의 의회 — 맹공격, 대규모 곤충떼, 달빛섬광, 회복
+    encounter_id: 3347
+    type: scout
+  - key: scout_wildking
+    label: (자료 수집) 야생왕 — 야생 정령, 악성 종양, 비단무덤
+    encounter_id: 3349
+    type: scout
