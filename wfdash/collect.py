@@ -259,18 +259,23 @@ def _rankings(wcl: WCL, code: str, kill_ids: list[int]) -> dict:
 
 
 def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> dict:
-    """기믹 규칙을 만들기 전 살펴볼 자료: 지정한 네임드 전투의 디버프, 받은 피해(평타 제외), 시전 기록.
-    피해·시전 기록에는 위치가 들어 있어 '누가 어디에 서 있었는지'를 확인할 수 있다."""
+    """기믹 규칙을 만들기 전 살펴볼 자료: 지정한 네임드 전투의 디버프, 받은 피해(평타 제외), 시전 기록,
+    적에게 걸린 버프(보호막 등), 공대원이 준 피해.
+    피해·시전 기록에는 위치가 들어 있어 '누가 어디에 서 있었는지', '언제 누구를 쳤는지'를 확인할 수 있다."""
     ids = [f["id"] for f in fights if f.get("encounterID") in encounters]
     if not ids:
         return {}
     end = max(f["endTime"] for f in fights if f["id"] in ids)
     out: dict = {}
-    for key, dtype, flt, res in (("debuffs", "Debuffs", None, False),
-                                 ("damage", "DamageTaken", "ability.id != 1", True),
-                                 ("casts", "Casts", 'type = "cast"', True)):
+    for key, dtype, flt, res, host in (("debuffs", "Debuffs", None, False, "Friendlies"),
+                                       ("damage", "DamageTaken", "ability.id != 1", True, "Friendlies"),
+                                       ("casts", "Casts", 'type = "cast"', True, "Friendlies"),
+                                       # 적에게 걸린 버프: '보호막이 걸리면 바로 쳐야 하는' 기믹의 시작 시각
+                                       ("ebuffs", "Buffs", None, False, "Enemies"),
+                                       # 공대원이 준 피해(위치 포함): 대상 전환이 늦은 사람, 이동 여부 확인
+                                       ("done", "DamageDone", None, True, "Friendlies")):
         try:
-            out[key] = wcl.events(code, ids, end, dtype, filter_expr=flt, resources=res)
+            out[key] = wcl.events(code, ids, end, dtype, hostility=host, filter_expr=flt, resources=res)
         except WCLPointsError:
             raise
         except WCLError as e:
