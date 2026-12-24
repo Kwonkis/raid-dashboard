@@ -208,10 +208,12 @@ must_interrupt:
 #  interrupt_count 에 spell_ids 를 비워 두면 그 네임드 전투의 차단 전체를 셉니다
 #  add_damage 에 bottom: 3 을 적으면 실수 탭에 '쫄 딜 낮은 순위'(bottom_roles 끼리, 기본 딜러)도 표시합니다
 #      bottom_exclude_melee: true → 낮은 순위 비교에서 근접 딜러(전사·도적·고양·야성·징벌)를 뺍니다
+#      bottom_exclude_specs: [Feral, Subtlety] → 낮은 순위 비교에서 그 특성(로그의 영어 이름)을 뺍니다. 잘한 점 순위는 그대로
 #  add_damage 에 target_names(로그의 영어 이름)를 적으면 쫄 전체가 아니라 그 적에게 준 피해만 셉니다
 #      (그 적이 나오지 않은 트라이는 세지 않습니다)
 #  type: heal_target → target_names 의 아군 NPC 를 치유한 양 순위(잘한 점 탭). 초과 치유는 빼고 셉니다
 #  type: cooldown_use → spell_ids 의 쿨기를 언제 썼는지. early_seconds 안에 쓰면 실수 탭,
+#      (early_exclude_ids 에 적은 기술은 이 '이른 사용' 판정에서만 뺍니다)
 #      after_target(적의 영어 이름 일부)이 등장한 뒤 after_seconds 안에 쓰면 잘한 점 탭. spell_labels 는 화면에 보일 이름
 #  type: cast_missing → classes 직업이 spell_ids 기술을 그 전투에서 한 번도 안 쓰면 실수 탭
 #  top: 잘한 점 탭에서 몇 위까지 보여 줄지(기본 3, 동률은 함께 표시). 잘한 점 항목 전부에 적용됩니다
@@ -366,6 +368,7 @@ mechanics:
     encounter_id: 3345
     type: cooldown_use
     early_seconds: 10
+    early_exclude_ids: [10060]     # 마력 주입은 '시작 10초 내 사용' 판정에서 뺍니다(카스리스 등장 때 사용에는 그대로 셉니다)
     mistake: 시작 10초 내 사용
     after_target: Kathris     # 로그의 적 이름에 이 글자가 들어 있는 적에게 실제 피해가 들어가기 시작한 시각을 '등장'으로 본다
     after_seconds: 10
@@ -573,6 +576,7 @@ mechanics:
     boss_count: 1
     bottom: 3
     bottom_roles: [dps]
+    bottom_exclude_specs: [Feral, Subtlety]   # 낮은 순위 비교에서 야성 드루이드·잠행 도적 제외(잘한 점 순위는 그대로)
 
   # 야생왕
   - key: wildking_chain_lightning
@@ -614,6 +618,7 @@ mechanics:
     target_names: [Silken Tomb]
     bottom: 3
     bottom_roles: [dps]
+    bottom_exclude_specs: [Feral, Subtlety]   # 낮은 순위 비교에서 야성 드루이드·잠행 도적 제외(잘한 점 순위는 그대로)
   # 야생 정령의 폭발(Detonate)에 맞은 횟수.
   # 로그에는 '누구에게 닿아서 터졌는지'가 남지 않습니다(12/19 폭발 13번 중 6번은 폭발과 동시에 주시가 풀린 사람이
   # 맞은 사람 명단에 없음). 그래서 닿은 사람을 가리지 않고 폭발에 맞은 사람을 셉니다
@@ -699,3 +704,8 @@ scoring:
   shared: 0.1               # 공동 귀책 1건 — 귀책자 가운데 그 디버프·버프를 (트라이당) 가장 적게 지운 사람에게만
   shared_cap: 1.5           # 공동 귀책 항목 하나에서 깎는 점수의 상한
   min_tries_pct: 50         # 그 주 트라이의 이 비율(%) 이상 뛴 사람만 순위에 올립니다(명단 외 포함)
+  # 합계 점수가 낮은 사람의 줄 색을 바꾸고 점수 옆에 딱지를 붙입니다(0 으로 두면 표시하지 않음). 딱지 문구는 바꿔도 됩니다
+  warn_below: 50            # 이 점수 이하: 노란색
+  warn_label: 보완 필요
+  alert_below: 20           # 이 점수 이하: 붉은색
+  alert_label: 기준 미달
