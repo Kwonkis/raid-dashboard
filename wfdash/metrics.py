@@ -306,6 +306,182 @@ def _mech_bursts(rule: dict, f: dict, deb_events: list, dmg_events: list, actors
     return out
 
 
+def move_verdict(samples: list, t: float, dur: float, anchor: tuple | None = None, exit_dt: float | None = None,
+                 quick: float = 1.0, slow: float = 3.0, min_move: float = 3.0, speed: float = 7.5,
+                 tol: float = 0.3, tail: float = 0.3) -> tuple:
+    """기믹이 시작된 뒤 그 사람이 움직였는지를 위치 기록으로 판정한다. → (판정, 초)
+
+    samples: 그 사람의 위치 기록 [(시각 ms, x, y)] (시각순).  t: 기믹 시작 시각(ms).  dur: 기믹이 이어진 시간(초).
+    anchor: 시작 시각의 위치를 정확히 알 때 (x, y).  exit_dt: 위험 구역을 벗어난 시각(초, 시작 기준).
+    tail: 기믹이 끝난 뒤 몇 초까지의 기록을 '움직였다'는 근거로 쓸지.
+    위치는 그 사람의 기록(시전·피해·치유)이 찍힌 순간에만 알 수 있으므로, 확인된 사실만으로 판정한다.
+      quick   두 기록 사이에 min_move 이상 움직였고, 달리기 속도로 역산한 '늦어도 출발한 시각'이 quick(+여유) 이하.
+              단, 마지막 기록에서 처음 자리로 되돌아와 있으면(제자리 맴돌기) quick 으로 보지 않는다
+      still   slow 초가 지난 기록까지 시작 위치에서 min_move 이상 벗어난 적이 없음
+      moved   slow 초 안에 움직인 것은 확인되지만 quick 안인지는 알 수 없음
+      short   slow 초가 되기 전에 기믹이 끝남(해제·사망 등) → 실수로 보지 않음
+      unknown 판정할 위치 기록이 부족함
+    """
+    D, v = min_move * 100.0, speed * 100.0
+    limit = min(dur, 8.0) + tail
+    rel = [((s[0] - t) / 1000.0, s[1], s[2]) for s in samples]
+    pts = [(0.0, anchor[0], anchor[1])] if anchor else []
+    pts += [q for q in rel if -1.0 <= q[0] <= limit and not (anchor and abs(q[0]) < 0.05)]
+    pts.sort()
+    start_ub = seen = None
+    for j in range(1, len(pts)):
+        if pts[j][0] <= 0:
+            continue
+        for i in range(j):
+            d = math.hypot(pts[j][1] - pts[i][1], pts[j][2] - pts[i][2])
+            if d >= D:
+                ub = pts[j][0] - d / v
+                start_ub = ub if start_ub is None else min(start_ub, ub)
+                seen = pts[j][0] if seen is None else min(seen, pts[j][0])
+    if exit_dt is not None:
+        after = [q for q in pts if q[0] > exit_dt]
+        if not after:                                   # 벗어난 뒤의 위치 기록이 없을 때만 '벗어남' 자체를 근거로 쓴다
+            ub = exit_dt - D / v
+            start_ub = ub if start_ub is None else min(start_ub, ub)
+            seen = exit_dt if seen is None else min(seen, exit_dt)
+    first = next((q for q in pts if q[0] >= -1.0), None)
+    back = bool(pts) and first is not None and len(pts) > 2 and \
+        math.hypot(pts[-1][1] - first[1], pts[-1][2] - first[2]) < D and exit_dt is None
+    if quick and start_ub is not None and start_ub <= quick + tol and not back:
+        return "quick", round(max(start_ub, 0.0), 1)
+    win = slow or 3.0
+    if slow and dur >= slow:
+        refs = [q for q in rel if -2.5 <= q[0] <= 1.0]
+        ref = (0.0, anchor[0], anchor[1]) if anchor else (min(refs, key=lambda q: abs(q[0])) if refs else None)
+        late = [q for q in rel if slow - 0.15 <= q[0] <= min(dur, 8.0) + 0.3]
+        if ref and late:
+            upto = late[0][0]
+            if all(math.hypot(q[1] - ref[1], q[2] - ref[2]) < D for q in rel if ref[0] <= q[0] <= upto):
+                return "still", round(upto, 1)
+    if seen is not None and seen <= win + 0.15:
+        return "moved", round(seen, 1)
+    if slow and dur < slow:
+        return "short", None
+    return "unknown", None
+
+
+def _mech_moves(rule: dict, f: dict, deb_events: list, dmg_events: list, track: list, actors: dict,
+                death_ts: dict | None = None) -> list[dict]:
+    """'걸리면 움직여야 하는 기믹'을 걸린 사람마다 한 건씩 판정한다(type: move_after).
+
+    trigger=debuff     디버프가 걸린 시각부터 잰다.
+    trigger=first_hit  디버프(구역 안에 있는 동안 걸림)가 걸린 뒤 첫 피해를 입은 시각부터 잰다.
+                       그 피해 기록의 위치가 기준 위치다. 디버프가 풀린 것은, 그때 다른 사람이 아직 그 디버프를
+                       갖고 있었을 때만(구역이 아직 남아 있었을 때만) 구역을 벗어난 것으로 본다.
+                       피해를 한 번도 입지 않고 벗어났으면 'clean'.
+    trigger=debuff 이고 damage_ids 가 있으면 그것을 '디버프가 끝날 때 걸린 사람 자리에서 터지는 피해'로 본다.
+                       제자리였더라도 그 폭발에 다른 사람이 아무도 맞지 않았으면(이미 떨어져 있었음) 'still_safe'.
+    """
+    t_start, t_end = f["startTime"], f["endTime"]
+    ts = lambda e: e.get("timestamp") or 0
+    spans: list[tuple] = []
+    opened: dict[int, float] = {}
+    for e in sorted(deb_events, key=ts):
+        if e.get("abilityGameID") not in rule["debuff_ids"] or e.get("targetID") not in actors:
+            continue
+        pid, typ = e["targetID"], e.get("type")
+        if typ == "applydebuff":
+            opened.setdefault(pid, ts(e))
+        elif typ == "removedebuff" and pid in opened:
+            spans.append((pid, opened.pop(pid), ts(e), True))
+    spans += [(pid, a, t_end, False) for pid, a in opened.items()]
+    pos: dict[int, list] = {}
+    for e in track:
+        if e.get("p") in actors and e.get("x") is not None:
+            pos.setdefault(e["p"], []).append((ts(e), e["x"], e["y"]))
+    hits: dict[int, list] = {}
+    for e in dmg_events:
+        who = e.get("sourceID") if e.get("resourceActor") == 1 else e.get("targetID")
+        if e.get("x") is not None and who in actors:
+            pos.setdefault(who, []).append((ts(e), e["x"], e["y"]))
+        if e.get("abilityGameID") in rule["damage_ids"] and e.get("type") == "damage" and e.get("targetID") in actors:
+            hits.setdefault(e["targetID"], []).append(e)
+    for k in pos:
+        pos[k] = sorted(set(pos[k]))
+    died = lambda p, t: any(abs(d - t) <= 600 for d in (death_ts or {}).get(p, []))
+    kw = {"quick": rule["quick"], "slow": rule["slow"], "min_move": rule["min_move"], "speed": rule["run_speed"],
+          "tol": rule["tolerance"]}
+    out = []
+    for pid, a, b, closed in sorted(spans, key=lambda x: x[1]):
+        t, anchor, exit_dt, n_hit = a, None, None, None
+        if rule["trigger"] == "first_hit":
+            hs = sorted((e for e in hits.get(pid, []) if a <= ts(e) <= b + 300), key=ts)
+            n_hit = len(hs)
+            if not hs:
+                out.append({"pid": pid, "t": round((a - t_start) / 1000.0, 1), "verdict": "clean", "sec": None,
+                            "dur": round((b - a) / 1000.0, 1), "hits": 0})
+                continue
+            t = ts(hs[0])
+            if hs[0].get("x") is not None:
+                anchor = (hs[0]["x"], hs[0]["y"])
+            alive_area = any(q != pid and a2 <= b + 300 <= b2 for q, a2, b2, _ in spans)
+            if closed and not died(pid, b) and alive_area:
+                exit_dt = (b - t) / 1000.0                 # 구역이 남아 있는데 디버프가 풀림 = 구역을 벗어남
+        dur = max((b - t) / 1000.0, 0.0)
+        if closed and died(pid, b) and rule["slow"] and dur < rule["slow"]:
+            verdict, sec = "short", None                   # 판정 시간 전에 사망
+        else:
+            verdict, sec = move_verdict(pos.get(pid, []), t, dur, anchor=anchor, exit_dt=exit_dt,
+                                        tail=2.5 if rule["trigger"] == "first_hit" else 0.3, **kw)
+        row = {"pid": pid, "t": round((t - t_start) / 1000.0, 1), "verdict": verdict, "sec": sec,
+               "dur": round(dur, 1)}
+        if rule["trigger"] != "first_hit" and rule["damage_ids"] and closed:
+            burst = [e for e in dmg_events if e.get("abilityGameID") in rule["damage_ids"] and e.get("type") == "damage"
+                     and b - 300 <= ts(e) <= b + 600 and e.get("targetID") in actors
+                     and (e.get("amount") or 0) + (e.get("absorbed") or 0) > 0]
+            if burst:                                      # 폭발이 실제로 일어난 경우에만
+                row["others"] = len({e["targetID"] for e in burst} - {pid})
+                if verdict == "still" and row["others"] == 0:
+                    row["verdict"] = "still_safe"
+        if n_hit is not None:
+            row["hits"] = n_hit
+        out.append(row)
+    return out
+
+
+def _mech_swaps(rule: dict, f: dict, ebuffs: list, acts: list, actors: dict, roles: dict,
+                death_ts: dict | None = None) -> list[dict]:
+    """'적에게 보호막이 걸리면 바로 그 적을 쳐야 하는 기믹'을 보호막 한 번씩 정리한다(type: swap_target).
+
+    보호막이 걸린 뒤 window 초 안에 그 적에게 직접 공격(틱이 아닌 피해) 또는 대상 지정 시전(시전 시작 포함)이
+    하나도 없는 사람을 'late' 로 본다. 미리 걸어 둔 도트의 틱은 공격으로 치지 않는다.
+    보호막(shield_buff_ids)이 window 초 전에 깨졌으면 그 회차는 판정하지 않는다(skipped)."""
+    t_start, t_end = f["startTime"], f["endTime"]
+    ts = lambda e: e.get("timestamp") or 0
+    win = rule["window"] * 1000
+    ends = rule["shield_buff_ids"] or rule["enemy_buff_ids"]
+    by: dict[tuple, list] = {}
+    for e in acts:
+        if e.get("type") in ("cast", "begincast") or (e.get("type") == "damage" and not e.get("tick")):
+            by.setdefault((e.get("sourceID"), e.get("targetID")), []).append(ts(e))
+    out = []
+    for e in sorted(ebuffs, key=ts):
+        if e.get("type") != "applybuff" or e.get("abilityGameID") not in rule["enemy_buff_ids"]:
+            continue
+        t, tgt = ts(e), e.get("targetID")
+        off = min((ts(x) for x in ebuffs if x.get("type") == "removebuff" and x.get("abilityGameID") in ends
+                   and x.get("targetID") == tgt and ts(x) >= t), default=t_end)
+        inst = {"t": round((t - t_start) / 1000.0, 1), "up": round((off - t) / 1000.0, 1),
+                "skipped": off - t < win, "rows": []}
+        if not inst["skipped"]:
+            for pid, (role, _spec) in roles.items():
+                if pid not in actors or role not in rule["roles"]:
+                    continue
+                if any(d <= t + win for d in (death_ts or {}).get(pid, [])):
+                    continue                                # 그 전에(또는 판정 시간 안에) 사망
+                first = min((x for x in by.get((pid, tgt), []) if x >= t - 100), default=None)
+                sec = None if first is None else round(max(first - t, 0) / 1000.0, 1)
+                inst["rows"].append({"pid": pid, "verdict": "ok" if first is not None and first - t <= win + 100
+                                     else "late", "sec": sec})
+        out.append(inst)
+    return out
+
+
 def _aura_id(a: dict):
     return a.get("ability") or a.get("abilityGameID") or a.get("guid")
 
@@ -330,6 +506,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     overrides = cfg.get("roster_overrides") or {}
     fights_out, pf_out, deaths_out, kicks_out, reports_out = [], [], [], [], []
     mech_out: list[dict] = []
+    plays_out: list[dict] = []
     weeks: dict[str, str] = {}
     encounters: dict[int, dict] = {}
     players: dict[str, dict] = {}
@@ -405,6 +582,14 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         # 기믹 기록(전투별). 받은 적이 없거나 조회에 실패했으면 판정하지 않는다
         have_mech = ok("mech_debuffs") and ok("mech_damage")
         have_pos = have_mech and ok("mech_pos") and ok("dispels")
+        have_track = have_mech and ok("mech_track")
+        have_acts = ok("mech_ebuffs") and ok("mech_track") and ev.get("mech_acts") is not None
+        mech_track: dict = {}
+        mech_acts: dict = {}
+        mech_ebf: dict = {}
+        for src_key, bucket in (("mech_track", mech_track), ("mech_acts", mech_acts), ("mech_ebuffs", mech_ebf)):
+            for e in ev.get(src_key) or []:
+                bucket.setdefault(fight_of(e), []).append(e)
         mech_deb: dict = {}
         mech_dmg: dict = {}
         mech_pos: dict = {}
@@ -499,13 +684,16 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             judge = dur >= th["min_fight_seconds"]
             # 기믹 실수: 이 전투의 폭발을 정리하고, 원인이 특정된 사람에게만 표시를 붙인다
             mech_blame: dict[int, list] = {}
+            bad_disp: dict[str, dict] = {}              # 기믹별 '본진에서 풀림'으로 잡힌 해제 수(해제한 사람 기준)
+            death_ts: dict[int, list] = {}
+            for e in dlist:
+                death_ts.setdefault(e.get("id"), []).append(e.get("timestamp") or 0)
+            NEW_TYPES = ("move_after", "swap_target", "hit_count", "dispel_count")
             for rule in rules["mechanics"]:
-                if not rule["configured"] or rule["encounter_id"] not in (0, enc) or not have_mech:
+                if not rule["configured"] or rule["encounter_id"] not in (0, enc) or not have_mech \
+                        or rule["type"] in NEW_TYPES:
                     continue
                 nm = lambda ids: [actors[i]["name"] for i in ids]
-                death_ts: dict[int, list] = {}
-                for e in dlist:
-                    death_ts.setdefault(e.get("id"), []).append(e.get("timestamp") or 0)
                 if rule["type"] == "dispel_out":
                     if not have_pos:
                         continue
@@ -534,6 +722,9 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                                          "basis": "위치", "ok": not bad})
                         for p, w in who:
                             mech_blame.setdefault(p, []).append(w)
+                        if bad and (b_ or h_) in actors:
+                            bd = bad_disp.setdefault(rule["key"], {})
+                            bd[b_ or h_] = bd.get(b_ or h_, 0) + 1
                     continue
                 for b in _mech_bursts(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []), actors, death_ts):
                     who = [{"name": actors[p]["name"], "n": n,
@@ -546,6 +737,45 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                                      "basis": b["basis"], "ok": not b["outsiders"]})
                     for p, w in zip(sorted(b["blame"], key=lambda x: -b["blame"][x]), who):
                         mech_blame.setdefault(p, []).append(w["what"])
+            # 개인 단위 기믹 기록(실수 탭의 추가 항목과 잘한 점 탭): 걸린 뒤 이동, 대상 전환, 맞은 횟수, 해제 횟수
+            def play(rule, kind, pid, t, verdict, **kw):
+                plays_out.append({"report": code, "fight": fid, "enc": enc, "week": wkey, "key": rule["key"],
+                                  "kind": kind, "t": t, "name": actors[pid]["name"] if pid is not None else None,
+                                  "verdict": verdict, **kw})
+            for rule in rules["mechanics"]:
+                if not rule["configured"] or rule["encounter_id"] not in (0, enc) or rule["type"] not in NEW_TYPES:
+                    continue
+                if rule["type"] == "move_after" and have_track:
+                    for m in _mech_moves(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []),
+                                         mech_track.get(fid, []), actors, death_ts):
+                        play(rule, "move", m["pid"], m["t"], m["verdict"], sec=m["sec"], dur=m["dur"],
+                             **{k: m[k] for k in ("hits", "others") if k in m})
+                        if m["verdict"] == "still":
+                            mech_blame.setdefault(m["pid"], []).append(f"{rule['label']} {rule['mistake']}")
+                elif rule["type"] == "swap_target" and have_acts:
+                    for inst in _mech_swaps(rule, f, mech_ebf.get(fid, []), mech_acts.get(fid, []), actors, roles,
+                                            death_ts):
+                        if inst["skipped"]:
+                            play(rule, "swap", None, inst["t"], "skip", up=inst["up"])
+                        for x in inst["rows"]:
+                            play(rule, "swap", x["pid"], inst["t"], x["verdict"], sec=x["sec"], up=inst["up"])
+                            if x["verdict"] == "late":
+                                mech_blame.setdefault(x["pid"], []).append(f"{rule['label']} {rule['mistake']}")
+                elif rule["type"] == "hit_count" and have_mech:
+                    for e in sorted(mech_dmg.get(fid, []), key=lambda e: e.get("timestamp") or 0):
+                        if e.get("abilityGameID") in rule["damage_ids"] and e.get("type") == "damage" \
+                                and e.get("targetID") in actors and (e.get("amount") or 0) + (e.get("absorbed") or 0) > 0:
+                            play(rule, "hit", e["targetID"], round(((e.get("timestamp") or 0) - f["startTime"]) / 1000.0, 1),
+                                 "hit")
+                elif rule["type"] == "dispel_count" and ok("dispels"):
+                    cnt: dict[int, int] = {}
+                    for e in mech_disp.get(fid, []):        # 아군에게 걸린 것을 풀어 준 해제만 센다(적 버프 제거는 제외)
+                        if e.get("sourceID") in actors and e.get("targetID") in actors:
+                            cnt[e["sourceID"]] = cnt.get(e["sourceID"], 0) + 1
+                    excl = bad_disp.get(rule["exclude_key"], {})
+                    for pid, n in cnt.items():
+                        x = min(excl.get(pid, 0), n)
+                        play(rule, "count", pid, 0, "count", n=n - x, total=n, excluded=x)
             for r in rows:
                 pid = r.pop("_pid")
                 name, role = r["name"], r["role"]
@@ -700,12 +930,39 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     rules_out = {g: [{"key": r["key"], "label": r["label"], "configured": r["configured"],
                       "required": r["required"], "encounter_id": r["encounter_id"]} for r in rules[g]]
                  for g in rules}
-    for r_out, r in zip(rules_out["mechanics"], rules["mechanics"]):      # 실수 탭에 보여 줄 기믹별 설명
+    for r_out, r in zip(rules_out["mechanics"], rules["mechanics"]):      # 실수·잘한 점 탭에 보여 줄 기믹별 설명
+        r_out["type"] = r["type"]
+        tol = f"{r['quick'] + r['tolerance']:g}"
         if r["type"] == "dispel_out":
             r_out.update({"unit": "해제", "count": "주변 인원", "desc":
                           f"해제되는 순간 걸린 사람의 {r['radius'] or 8:g}m 안에 이 디버프가 없는 공대원이 {r['min_near']}명 이상 "
                           f"있었으면 '{r['mistake']}'으로 봅니다. 누구 탓인지는 가리지 않고 걸린 사람과 해제한 사람을 함께 표시합니다."})
-        else:
+        elif r["type"] == "move_after":
+            since = "첫 피해를 입은" if r["trigger"] == "first_hit" else "디버프가 걸린"
+            r_out.update({"mistake": r["mistake"], "praise": r["praise"], "quick": r["quick"], "slow": r["slow"],
+                          "trigger": r["trigger"],
+                          "desc_bad": f"{since} 뒤 {r['slow']:g}초가 지난 기록까지 처음 위치에서 {r['min_move']:g}m 이상 벗어난 적이 "
+                                      f"없으면 '{r['mistake']}'으로 봅니다. {r['slow']:g}초 전에 풀렸거나(해제·사망) 위치 기록이 "
+                                      "부족한 경우는 실수로 보지 않습니다."
+                                      + (" 제자리였더라도 끝날 때의 폭발에 다른 사람이 아무도 맞지 않았으면(이미 떨어져 "
+                                         "있었음) 실수로 보지 않습니다." if r["trigger"] != "first_hit" and r["damage_ids"] else "")
+                                      if r["slow"] else "",
+                          "desc_good": f"{since} 뒤 {r['min_move']:g}m 이상 움직인 것이 기록으로 확인되고, 달리기 속도"
+                                       f"({r['run_speed']:g}m/초)로 역산한 출발 시각이 늦어도 {tol}초 이내인 경우입니다"
+                                       f"(위치 기록 간격이 1초 안팎이라 {r['tolerance']:g}초의 여유를 둡니다). 위치 기록이 부족하면 "
+                                       "집계하지 않습니다." if r["quick"] else ""})
+        elif r["type"] == "swap_target":
+            r_out.update({"mistake": r["mistake"], "window": r["window"], "desc_bad":
+                          f"적에게 걸린 뒤 {r['window']:g}초 안에 그 적에게 직접 공격(틱이 아닌 피해)도, 그 적을 대상으로 한 "
+                          f"시전(시전 시작 포함)도 없으면 '{r['mistake']}'으로 봅니다. 미리 걸어 둔 도트의 틱은 공격으로 치지 "
+                          f"않습니다. 보호막이 {r['window']:g}초 전에 깨진 회차와 그 전에 사망한 사람은 판정하지 않습니다."})
+        elif r["type"] == "hit_count":
+            r_out.update({"mistake": r["mistake"], "desc_bad": "실수 여부는 가리지 않고 맞은 횟수만 셉니다."})
+        elif r["type"] == "dispel_count":
+            r_out.update({"praise": r["praise"], "desc_good":
+                          "이 네임드 전투에서 아군에게 걸린 것을 풀어 준 해제 횟수 전체입니다(적의 버프를 지운 것은 제외)."
+                          + (" 실수 탭에서 '본진에서 풀림'으로 잡힌 해제는 뺍니다." if r["exclude_key"] else "")})
+        elif r["type"] != "scout":
             r_out.update({"unit": "폭발", "count": "휘말린 인원", "desc":
                           "디버프가 없는 사람이 폭발 피해를 입으면 실수로 봅니다. 누구 때문인지는 폭발 순간의 위치로 가립니다"
                           "(대상 외 피해자가 폭발 반경 안에 있던 대상자). 사망으로 일찍 터진 경우는 '걸린 채 사망'으로 구분합니다."})
@@ -748,6 +1005,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         "rules": rules_out,
         "rankings": {"guild": extras.get("guild") or {}, "players": allstars},
         "mech": mech_out,
+        "plays": plays_out,
         "zone_bosses": zone_bosses,
     }
     C.DATA_DIR.mkdir(parents=True, exist_ok=True)

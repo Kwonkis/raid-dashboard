@@ -102,15 +102,28 @@ def normalize_rules(raw: dict | None) -> dict:
             debuff_ids = [int(x) for x in (r.get("debuff_ids") or [])]
             damage_ids = [int(x) for x in (r.get("damage_ids") or [])]
             ids.extend(i for i in debuff_ids + damage_ids if i not in ids)
+            # 적에게 걸리는 버프(보호막 등): '걸리면 바로 쳐야 하는' 기믹의 시작 신호
+            enemy_buff_ids = [int(x) for x in (r.get("enemy_buff_ids") or [])]
+            shield_buff_ids = [int(x) for x in (r.get("shield_buff_ids") or [])]
+            mtype = str(r.get("type") or "")
             # 이름으로 판정하는 규칙(음식처럼 같은 이름의 버프가 여러 ID로 찍히는 경우)과
             # 장비 기록의 임시 마법부여로 판정하는 규칙(무기 강화)은 주문 ID 없이도 '설정됨'이다
             names = [str(n).strip() for n in (r.get("names") or []) if str(n).strip()]
             source = str(r.get("source") or "cast").lower()
             items.append({
                 "debuff_ids": debuff_ids, "damage_ids": damage_ids,
-                "type": str(r.get("type") or ""), "mistake": str(r.get("mistake") or "실수"),
+                "type": mtype, "mistake": str(r.get("mistake") or "실수"),
                 "window": float(r.get("window_seconds") or 2), "radius": float(r.get("radius") or 0),
                 "min_near": int(r.get("min_near") or 3),
+                # 이동 판정(type: move_after): slow 초가 지나도 제자리면 실수, quick 초 안에 움직였으면 잘한 점
+                "enemy_buff_ids": enemy_buff_ids, "shield_buff_ids": shield_buff_ids,
+                "quick": float(r.get("quick_seconds") or 0), "slow": float(r.get("slow_seconds") or 0),
+                "trigger": "first_hit" if str(r.get("trigger") or "").lower() == "first_hit" else "debuff",
+                "praise": str(r.get("praise") or "빠른 이동"),
+                "min_move": float(r.get("min_move") or 3),              # 이 거리(m) 이상 벗어나야 '이동'
+                "run_speed": float(r.get("run_speed") or 7.5),          # 달리기 속도(m/초) — 출발 시각 역산용
+                "tolerance": float(r.get("tolerance_seconds", 0.3)),    # 기록 간격(약 1초) 때문에 두는 여유
+                "exclude_key": str(r.get("exclude_mistakes_of") or ""),
                 "key": str(r.get("key")),
                 "label": str(r.get("label") or r.get("key")),
                 "spell_ids": ids,
@@ -118,7 +131,8 @@ def normalize_rules(raw: dict | None) -> dict:
                 "encounter_id": int(r.get("encounter_id") or 0),
                 "category": r.get("category") or "",
                 "required": bool(r.get("required", group == "consumables")),
-                "configured": bool(ids) or bool(names) or source == "temp_enchant",
+                "configured": bool(ids) or bool(names) or source == "temp_enchant" or bool(enemy_buff_ids)
+                              or mtype == "dispel_count",
                 "names": names,
                 "groups": groups,
                 "match": "all" if str(r.get("match") or "any").lower() == "all" else "any",
@@ -150,6 +164,26 @@ def scout_encounters(rules: dict) -> list[int]:
     return sorted({r["encounter_id"] for r in rules.get("mechanics", []) if r["type"] == "scout" and r["encounter_id"]})
 
 
+def track_plan(rules: dict) -> dict:
+    """위치·공격 기록을 따로 받아야 하는 기믹: {"move": 이동 판정 네임드, "swap": 대상 전환 판정 네임드}"""
+    mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["encounter_id"]]
+    return {"move": sorted({r["encounter_id"] for r in mech if r["type"] == "move_after"}),
+            "swap": sorted({r["encounter_id"] for r in mech if r["type"] == "swap_target"})}
+
+
+def track_sig(rules: dict) -> str:
+    """위치·공격 기록(mech_track, mech_acts)의 지문. 대상 기믹이 없으면 빈 문자열."""
+    plan = track_plan(rules)
+    if not plan["move"] and not plan["swap"]:
+        return ""
+    ids = lambda xs: ",".join(str(i) for i in sorted(xs))
+    mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["type"] in ("move_after", "swap_target")]
+    return "v1|m:%s|s:%s|d:%s|e:%s|w:%s" % (
+        ids(plan["move"]), ids(plan["swap"]), ids({i for r in mech for i in r["debuff_ids"]}),
+        ids({i for r in mech for i in r["enemy_buff_ids"]}),
+        ",".join(sorted({f"{r['window']:g}" for r in mech if r["type"] == "swap_target"})))
+
+
 def group_sigs(rules: dict) -> dict:
     """수집 항목별 지문. 규칙이 바뀌면 지문이 달라진 항목만 다시 받는다(전체를 다시 받지 않는다)."""
     ids = lambda xs: ",".join(str(i) for i in sorted(xs))
@@ -165,6 +199,9 @@ def group_sigs(rules: dict) -> dict:
             "avoid": ids(rule_ids(rules, "avoidable")),
             "enemy_casts": ids(rule_ids(rules, "must_interrupt")),
             "mech_pos": ids(position_encounters(rules)),
+            # 적에게 걸린 버프(오색 아이기스 등)와, 기믹 전후의 위치·공격 기록
+            "mech_ebuffs": ids({i for r in mech for i in r["enemy_buff_ids"] + r["shield_buff_ids"]}),
+            "mech_track": track_sig(rules),
             "scout": ids(scout_encounters(rules))}
 
 
