@@ -748,6 +748,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 if rule["type"] == "move_after" and have_track:
                     for m in _mech_moves(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []),
                                          mech_track.get(fid, []), actors, death_ts):
+                        if (roles.get(m["pid"]) or ("dps",))[0] not in rule["roles"]:
+                            continue                    # 이 기믹의 판정 대상이 아닌 역할(예: 자리를 지켜야 하는 탱커)
                         play(rule, "move", m["pid"], m["t"], m["verdict"], sec=m["sec"], dur=m["dur"],
                              **{k: m[k] for k in ("hits", "others") if k in m})
                         if m["verdict"] == "still":
@@ -939,6 +941,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                           f"있었으면 '{r['mistake']}'으로 봅니다. 누구 탓인지는 가리지 않고 걸린 사람과 해제한 사람을 함께 표시합니다."})
         elif r["type"] == "move_after":
             since = "첫 피해를 입은" if r["trigger"] == "first_hit" else "디버프가 걸린"
+            skip = [ROLE_KO[x] for x in ("tank", "healer", "dps") if x not in r["roles"]]
+            who = f" {'·'.join(skip)}는 판정하지 않습니다." if skip else ""
             r_out.update({"mistake": r["mistake"], "praise": r["praise"], "quick": r["quick"], "slow": r["slow"],
                           "trigger": r["trigger"],
                           "desc_bad": f"{since} 뒤 {r['slow']:g}초가 지난 기록까지 처음 위치에서 {r['min_move']:g}m 이상 벗어난 적이 "
@@ -946,11 +950,11 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                                       "부족한 경우는 실수로 보지 않습니다."
                                       + (" 제자리였더라도 끝날 때의 폭발에 다른 사람이 아무도 맞지 않았으면(이미 떨어져 "
                                          "있었음) 실수로 보지 않습니다." if r["trigger"] != "first_hit" and r["damage_ids"] else "")
-                                      if r["slow"] else "",
+                                      + who if r["slow"] else "",
                           "desc_good": f"{since} 뒤 {r['min_move']:g}m 이상 움직인 것이 기록으로 확인되고, 달리기 속도"
                                        f"({r['run_speed']:g}m/초)로 역산한 출발 시각이 늦어도 {tol}초 이내인 경우입니다"
                                        f"(위치 기록 간격이 1초 안팎이라 {r['tolerance']:g}초의 여유를 둡니다). 위치 기록이 부족하면 "
-                                       "집계하지 않습니다." if r["quick"] else ""})
+                                       "집계하지 않습니다." + who if r["quick"] else ""})
         elif r["type"] == "swap_target":
             r_out.update({"mistake": r["mistake"], "window": r["window"], "desc_bad":
                           f"적에게 걸린 뒤 {r['window']:g}초 안에 그 적에게 직접 공격(틱이 아닌 피해)도, 그 적을 대상으로 한 "
@@ -985,6 +989,24 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                    "missing": [n for n in ros["names"] if R.norm(n) not in seen]}
     used_weeks = {f["week"] for f in fights_out}
     settle_roles(players, pf_out, overrides)
+    # 역할 제한이 있는 기믹(예: 화살의 비는 탱커 제외, 오색 아이기스는 딜러만)은 화면에 표시되는 역할로도 한 번 더 거른다.
+    # 로그가 그 전투에서 곰 탱커를 '야성 딜러'로 분류하는 경우가 있어, 전투별 분류만으로는 탱커가 섞여 들어온다.
+    rule_by_key = {r["key"]: r for r in rules["mechanics"]}
+    dropped: dict[tuple, set] = {}
+    kept = []
+    for p in plays_out:
+        rule, who = rule_by_key.get(p["key"]), players.get(p.get("name"))
+        if rule and who and rule["type"] in ("move_after", "swap_target") and who["role"] not in rule["roles"]:
+            if p["verdict"] in ("still", "late"):
+                dropped.setdefault((p["report"], p["fight"], p["name"]), set()).add(f"{rule['label']} {rule['mistake']}")
+            continue
+        kept.append(p)
+    plays_out[:] = kept
+    for r in pf_out:
+        gone = dropped.get((r["report"], r["fight"], r["name"]))
+        if gone:
+            r["mech_miss"] = max(r["mech_miss"] - sum(1 for w in r["flags"] if w in gone), 0)
+            r["flags"] = [w for w in r["flags"] if w not in gone]
     # 공격대별 전체 네임드 목록(진척도의 분모). 로그에 아직 나오지 않은 네임드도 포함한다
     zone_bosses = {str(zid): [{"id": e, "name": ko_names.get(e) or (encounters.get(e) or {}).get("name_en")
                                or ENCOUNTER_EN.get(e) or f"네임드 {e}"} for e in sorted(ids)]
