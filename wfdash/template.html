@@ -569,9 +569,16 @@ function zoneSeg(){                               // 존 선택 버튼(공대 �
     h("button", {"aria-pressed": String(z.id === state.zone), onclick: () => { state.zone = z.id; render(); }}, z.name)));
 }
 /* ---------- 개인 단위 기믹 기록(실수 탭의 추가 항목 · 잘한 점 탭) ---------- */
-const IND_TYPES = ["move_after", "swap_target", "hit_count", "dispel_count"];
+const IND_TYPES = ["move_after", "swap_target", "hit_count", "dispel_count", "add_damage"];
 const isBadRule = r => (r.type === "move_after" && r.slow > 0) || r.type === "swap_target" || r.type === "hit_count";
-const isGoodRule = r => (r.type === "move_after" && r.quick > 0) || r.type === "dispel_count";
+const isGoodRule = r => (r.type === "move_after" && r.quick > 0) || r.type === "dispel_count" || r.type === "add_damage";
+// 순위 매기기: 값이 큰 순서, 동률은 같은 순위(1, 1, 3 …). top 위까지만 남긴다(동률이면 함께 남김)
+function rankTop(rows, value, top){
+  const sorted = [...rows].sort((a,b) => value(b) - value(a) || a.name.localeCompare(b.name));
+  sorted.forEach((x,i) => { x.rank = i && value(sorted[i-1]) === value(x) ? sorted[i-1].rank : i + 1; });
+  return {rows: sorted.filter(x => x.rank <= top), total: sorted.length};
+}
+const topNote = (r, shown, total) => total > shown ? h("p", {class:"note"}, `${r.top}위까지만 표시합니다(동률 포함 ${shown}명 / 기록이 있는 ${total}명).`) : null;
 const DECIDED = new Set(["quick", "moved", "still", "still_safe"]);
 function fightRefs(){                              // 트라이 번호(같은 주차·같은 네임드 안에서 시작 순서)와 로그 링크
   const tryNo = {}, seen = {};
@@ -714,14 +721,29 @@ function viewGood(){
     const sub = [h("h3", null, e.name)];
     for (const r of rules){
       const mine = plays.filter(m => m.enc === e.id && m.key === r.key);
+      if (r.type === "add_damage"){
+        const info = mine.filter(m => m.verdict === "info"), g = {};
+        for (const m of mine){ if (m.verdict !== "adds") continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0}); x.n += m.n; x.total += m.total; x.fights++; }
+        const {rows, total} = rankTop(Object.values(g).filter(x => x.n > 0), x => x.n, r.top);
+        const uniq = k => [...new Set(info.flatMap(m => m[k] || []))].join(", ") || "기록 없음", basis = [...new Set(info.map(m => m.basis))].join(", ");
+        sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, r.label + " "), info.length
+          ? `전투 ${info.length}회 · 넴드로 본 대상: ${uniq("bosses")} (${basis}) · 쫄로 본 대상: ${uniq("adds")}`
+          : "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음)"));
+        if (r.desc_good) sub.push(h("p", {class:"note"}, r.desc_good));
+        if (rows.length) sub.push(dataTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"쫄 딜 합계",cls:"num"},{label:"전체 딜 중 비중",cls:"num"},{label:"참여 트라이",cls:"num"}],
+          rows.map(x => ({cells:[fmt(x.rank), whoCell(x.name), fmt(x.n), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)]}))));
+        const tn = topNote(r, rows.length, total); if (tn) sub.push(tn);
+        continue;
+      }
       if (r.type === "dispel_count"){
         const g = {};
         for (const m of mine){ const x = (g[m.name] = g[m.name] || {name:m.name, n:0, excluded:0, fights:0}); x.n += m.n; x.excluded += m.excluded; x.fights++; }
-        const rows = Object.values(g).filter(x => x.n > 0 || x.excluded > 0).sort((a,b) => b.n - a.n || a.name.localeCompare(b.name));
-        sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, r.label + " "), rows.length ? `합계 ${fmt(sum(rows.map(x => x.n)))}회 · ${rows.length}명` : "이 기간에 기록이 없습니다"));
+        const all = Object.values(g).filter(x => x.n > 0), {rows, total} = rankTop(all, x => x.n, r.top);
+        sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, r.label + " "), all.length ? `합계 ${fmt(sum(all.map(x => x.n)))}회 · ${all.length}명` : "이 기간에 기록이 없습니다"));
         if (r.desc_good) sub.push(h("p", {class:"note"}, r.desc_good));
         if (rows.length) sub.push(dataTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"해제 횟수",cls:"num"},{label:"해제한 트라이",cls:"num"},{label:"제외한 '본진에서 풀림'",cls:"num"}],
-          rows.map((x,i) => ({cells:[fmt(i + 1), whoCell(x.name), fmt(x.n), fmt(x.fights), x.excluded ? fmt(x.excluded) + "회" : "–"]}))));
+          rows.map(x => ({cells:[fmt(x.rank), whoCell(x.name), fmt(x.n), fmt(x.fights), x.excluded ? fmt(x.excluded) + "회" : "–"]}))));
+        const tn = topNote(r, rows.length, total); if (tn) sub.push(tn);
         continue;
       }
       sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, r.label + " "), moveSummary(r, mine)));
@@ -732,16 +754,17 @@ function viewGood(){
         if (DECIDED.has(m.verdict)) x.chances++;
         if (m.verdict === "quick") x.list.push(m);
       }
-      const rows = Object.values(g).filter(x => x.list.length).sort((a,b) => b.list.length - a.list.length || a.chances - b.chances || a.name.localeCompare(b.name));
-      if (rows.length) sub.push(dataTable([{label:"캐릭터"},{label:"항목"},{label:"횟수",cls:"num"},{label:"판정된 기회",cls:"num"},{label:"발생 (트라이 · 시각 · 늦어도 출발한 시각)",cls:"txt"}],
-        rows.map(x => ({cells:[whoCell(x.name), `${r.label} ${r.praise}`, fmt(x.list.length), `${x.chances}회 중`, occList(when, x.list, m => `${m.sec}초`)]}))));
+      const {rows, total} = rankTop(Object.values(g).filter(x => x.list.length), x => x.list.length, r.top);
+      if (rows.length) sub.push(dataTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"항목"},{label:"횟수",cls:"num"},{label:"판정된 기회",cls:"num"},{label:"발생 (트라이 · 시각 · 늦어도 출발한 시각)",cls:"txt"}],
+        rows.map(x => ({cells:[fmt(x.rank), whoCell(x.name), `${r.label} ${r.praise}`, fmt(x.list.length), `${x.chances}회 중`, occList(when, x.list, m => `${m.sec}초`)]}))));
       else if (mine.length) sub.push(h("div", {class:"empty"}, "이 기간에 확인된 기록이 없습니다."));
+      const tn = topNote(r, rows.length, total); if (tn) sub.push(tn);
     }
     blocks.push(h("div", null, sub));
   }
   root.append(card(`네임드별 잘한 점 — ${zone.name} · ${wk === "all" ? "전체 기간" : WL[wk]}`,
-    "기믹에 빠르게 대응한 기록입니다. 위치는 그 사람의 시전·피해·치유 기록이 찍힌 순간에만 알 수 있어, 기록으로 확인된 경우만 셉니다(확인되지 않았다고 해서 늦었다는 뜻은 아닙니다). 시각을 누르면 해당 전투 로그가 열립니다",
-    blocks.length ? blocks : h("div", {class:"empty"}, "이 공격대에 등록된 항목이 없습니다. rules.yaml 의 mechanics 에 quick_seconds 가 있는 기믹을 추가하면 표시됩니다.")));
+    "네임드별로 항목마다 상위 순위만 올립니다(기본 3위까지, 동률은 함께 표시). 이동 항목은 위치 기록으로 확인된 경우만 셉니다 — 위치는 그 사람의 시전·피해·치유 기록이 찍힌 순간에만 알 수 있어, 확인되지 않았다고 해서 늦었다는 뜻은 아닙니다. 시각을 누르면 해당 전투 로그가 열립니다",
+    blocks.length ? blocks : h("div", {class:"empty"}, "이 공격대에 등록된 항목이 없습니다. rules.yaml 의 mechanics 에 잘한 점 항목(quick_seconds, dispel_count, add_damage)을 추가하면 표시됩니다.")));
   return root;
 }
 

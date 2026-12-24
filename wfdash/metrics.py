@@ -482,6 +482,32 @@ def _mech_swaps(rule: dict, f: dict, ebuffs: list, acts: list, actors: dict, rol
     return out
 
 
+def _boss_targets(rule: dict, enc: int, mech_tg: dict, enc_of_fight: dict, npcs: dict) -> tuple:
+    """쫄 딜 집계에서 '넴드'로 볼 적의 id 집합과 그 근거. 이 리포트의 같은 네임드 전투 전체를 놓고 정한다.
+
+    1) rules.yaml 에 boss_ids(게임 ID)·boss_names(로그의 영어 이름)를 적어 두었으면 그것
+    2) 로그가 'Boss' 로 분류한 적
+    3) 둘 다 없으면 피해를 가장 많이 받은 적 boss_count 개(추정)"""
+    dmg: dict[int, int] = {}
+    for fid, rows in mech_tg.items():
+        if enc_of_fight.get(fid) == enc:
+            for e in rows:
+                dmg[e["t"]] = dmg.get(e["t"], 0) + e["a"]
+    if not dmg:
+        return set(), None
+    if rule["boss_ids"] or rule["boss_names"]:
+        want = {n.casefold() for n in rule["boss_names"]}
+        hit = {t for t in dmg if (npcs.get(t) or {}).get("gameID") in rule["boss_ids"]
+               or str((npcs.get(t) or {}).get("name") or "").casefold() in want}
+        if hit:
+            return hit, "지정"
+    hit = {t for t in dmg if str((npcs.get(t) or {}).get("subType") or "").casefold() == "boss"}
+    if hit:
+        return hit, "로그 분류"
+    top = sorted(dmg, key=lambda t: -dmg[t])[: max(rule["boss_count"], 1)]
+    return set(top), "피해량 순위(추정)"
+
+
 def _aura_id(a: dict):
     return a.get("ability") or a.get("abilityGameID") or a.get("guid")
 
@@ -584,6 +610,12 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         have_pos = have_mech and ok("mech_pos") and ok("dispels")
         have_track = have_mech and ok("mech_track")
         have_acts = ok("mech_ebuffs") and ok("mech_track") and ev.get("mech_acts") is not None
+        have_tg = ok("mech_track") and ev.get("mech_targets") is not None
+        npcs = {int(k): v for k, v in (raw.get("npcs") or {}).items() if str(k).lstrip("-").isdigit()}
+        mech_tg: dict = {}
+        for e in ev.get("mech_targets") or []:
+            mech_tg.setdefault(e.get("fight"), []).append(e)
+        enc_of_fight = {f["id"]: f.get("encounterID") or 0 for f in fights}
         mech_track: dict = {}
         mech_acts: dict = {}
         mech_ebf: dict = {}
@@ -688,7 +720,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             death_ts: dict[int, list] = {}
             for e in dlist:
                 death_ts.setdefault(e.get("id"), []).append(e.get("timestamp") or 0)
-            NEW_TYPES = ("move_after", "swap_target", "hit_count", "dispel_count")
+            NEW_TYPES = ("move_after", "swap_target", "hit_count", "dispel_count", "add_damage")
             for rule in rules["mechanics"]:
                 if not rule["configured"] or rule["encounter_id"] not in (0, enc) or not have_mech \
                         or rule["type"] in NEW_TYPES:
@@ -769,6 +801,25 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                                 and e.get("targetID") in actors and (e.get("amount") or 0) + (e.get("absorbed") or 0) > 0:
                             play(rule, "hit", e["targetID"], round(((e.get("timestamp") or 0) - f["startTime"]) / 1000.0, 1),
                                  "hit")
+                elif rule["type"] == "add_damage" and have_tg and mech_tg.get(fid):
+                    bosses, basis = _boss_targets(rule, enc, mech_tg, enc_of_fight, npcs)
+                    if bosses:
+                        tname = lambda t: (npcs.get(t) or {}).get("name") or f"#{t}"
+                        add_by: dict[int, int] = {}
+                        all_by: dict[int, int] = {}
+                        seen_t: dict[int, int] = {}
+                        for e in mech_tg[fid]:
+                            if e.get("p") not in actors:
+                                continue
+                            all_by[e["p"]] = all_by.get(e["p"], 0) + e["a"]
+                            seen_t[e["t"]] = seen_t.get(e["t"], 0) + e["a"]
+                            if e["t"] not in bosses:
+                                add_by[e["p"]] = add_by.get(e["p"], 0) + e["a"]
+                        play(rule, "adds", None, 0, "info", basis=basis,
+                             bosses=sorted({tname(t) for t in seen_t if t in bosses}),
+                             adds=sorted({tname(t) for t in seen_t if t not in bosses}))
+                        for pid, tot in all_by.items():
+                            play(rule, "adds", pid, 0, "adds", n=add_by.get(pid, 0), total=tot)
                 elif rule["type"] == "dispel_count" and ok("dispels"):
                     cnt: dict[int, int] = {}
                     for e in mech_disp.get(fid, []):        # 아군에게 걸린 것을 풀어 준 해제만 센다(적 버프 제거는 제외)
@@ -934,6 +985,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                  for g in rules}
     for r_out, r in zip(rules_out["mechanics"], rules["mechanics"]):      # 실수·잘한 점 탭에 보여 줄 기믹별 설명
         r_out["type"] = r["type"]
+        r_out["top"] = r["top"]
         tol = f"{r['quick'] + r['tolerance']:g}"
         if r["type"] == "dispel_out":
             r_out.update({"unit": "해제", "count": "주변 인원", "desc":
@@ -962,6 +1014,10 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                           f"않습니다. 보호막이 {r['window']:g}초 전에 깨진 회차와 그 전에 사망한 사람은 판정하지 않습니다."})
         elif r["type"] == "hit_count":
             r_out.update({"mistake": r["mistake"], "desc_bad": "실수 여부는 가리지 않고 맞은 횟수만 셉니다."})
+        elif r["type"] == "add_damage":
+            r_out.update({"praise": r["praise"], "desc_good":
+                          "넴드가 아닌 적(쫄)에게 준 피해의 합계입니다. 소환수의 피해는 주인에게 합치고, 보호막에 흡수된 피해도 "
+                          "포함합니다. 전멸한 트라이도 합산합니다."})
         elif r["type"] == "dispel_count":
             r_out.update({"praise": r["praise"], "desc_good":
                           "이 네임드 전투에서 아군에게 걸린 것을 풀어 준 해제 횟수 전체입니다(적의 버프를 지운 것은 제외)."

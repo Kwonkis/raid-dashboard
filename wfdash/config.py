@@ -124,6 +124,11 @@ def normalize_rules(raw: dict | None) -> dict:
                 "run_speed": float(r.get("run_speed") or 7.5),          # 달리기 속도(m/초) — 출발 시각 역산용
                 "tolerance": float(r.get("tolerance_seconds", 0.3)),    # 기록 간격(약 1초) 때문에 두는 여유
                 "exclude_key": str(r.get("exclude_mistakes_of") or ""),
+                # 잘한 점 탭: 몇 위까지 보여 줄지 / 쫄 딜(type: add_damage)에서 넴드로 볼 대상
+                "top": int(r.get("top") or 3),
+                "boss_names": [str(n).strip() for n in (r.get("boss_names") or []) if str(n).strip()],
+                "boss_ids": [int(x) for x in (r.get("boss_ids") or [])],
+                "boss_count": int(r.get("boss_count") or 1),
                 "key": str(r.get("key")),
                 "label": str(r.get("label") or r.get("key")),
                 "spell_ids": ids,
@@ -132,7 +137,7 @@ def normalize_rules(raw: dict | None) -> dict:
                 "category": r.get("category") or "",
                 "required": bool(r.get("required", group == "consumables")),
                 "configured": bool(ids) or bool(names) or source == "temp_enchant" or bool(enemy_buff_ids)
-                              or mtype == "dispel_count",
+                              or mtype in ("dispel_count", "add_damage"),
                 "names": names,
                 "groups": groups,
                 "match": "all" if str(r.get("match") or "any").lower() == "all" else "any",
@@ -168,18 +173,19 @@ def track_plan(rules: dict) -> dict:
     """위치·공격 기록을 따로 받아야 하는 기믹: {"move": 이동 판정 네임드, "swap": 대상 전환 판정 네임드}"""
     mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["encounter_id"]]
     return {"move": sorted({r["encounter_id"] for r in mech if r["type"] == "move_after"}),
-            "swap": sorted({r["encounter_id"] for r in mech if r["type"] == "swap_target"})}
+            "swap": sorted({r["encounter_id"] for r in mech if r["type"] == "swap_target"}),
+            "adds": sorted({r["encounter_id"] for r in mech if r["type"] == "add_damage"})}
 
 
 def track_sig(rules: dict) -> str:
     """위치·공격 기록(mech_track, mech_acts)의 지문. 대상 기믹이 없으면 빈 문자열."""
     plan = track_plan(rules)
-    if not plan["move"] and not plan["swap"]:
+    if not plan["move"] and not plan["swap"] and not plan["adds"]:
         return ""
     ids = lambda xs: ",".join(str(i) for i in sorted(xs))
     mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["type"] in ("move_after", "swap_target")]
-    return "v1|m:%s|s:%s|d:%s|e:%s|w:%s" % (
-        ids(plan["move"]), ids(plan["swap"]), ids({i for r in mech for i in r["debuff_ids"]}),
+    return "v2|m:%s|s:%s|a:%s|d:%s|e:%s|w:%s" % (             # v2: 대상별 피해(쫄 딜) 보관
+        ids(plan["move"]), ids(plan["swap"]), ids(plan["adds"]), ids({i for r in mech for i in r["debuff_ids"]}),
         ids({i for r in mech for i in r["enemy_buff_ids"]}),
         ",".join(sorted({f"{r['window']:g}" for r in mech if r["type"] == "swap_target"})))
 
