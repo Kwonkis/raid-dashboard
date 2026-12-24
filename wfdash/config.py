@@ -129,6 +129,12 @@ def normalize_rules(raw: dict | None) -> dict:
                 "boss_names": [str(n).strip() for n in (r.get("boss_names") or []) if str(n).strip()],
                 "boss_ids": [int(x) for x in (r.get("boss_ids") or [])],
                 "boss_count": int(r.get("boss_count") or 1),
+                # 쿨기 사용 시점(type: cooldown_use): 전투 시작 early 초 안에 쓰면 실수,
+                # after_target(적 이름 일부)이 등장한 뒤 after 초 안에(등장 before 초 전부터) 쓰면 잘한 점
+                "early": float(r.get("early_seconds") or 0),
+                "after_target": str(r.get("after_target") or "").strip(),
+                "after": float(r.get("after_seconds") or 10), "before": float(r.get("before_seconds", 2)),
+                "spell_labels": {int(k): str(v) for k, v in (r.get("spell_labels") or {}).items()},
                 "key": str(r.get("key")),
                 "label": str(r.get("label") or r.get("key")),
                 "spell_ids": ids,
@@ -174,7 +180,9 @@ def track_plan(rules: dict) -> dict:
     mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["encounter_id"]]
     return {"move": sorted({r["encounter_id"] for r in mech if r["type"] == "move_after"}),
             "swap": sorted({r["encounter_id"] for r in mech if r["type"] == "swap_target"}),
-            "adds": sorted({r["encounter_id"] for r in mech if r["type"] == "add_damage"})}
+            # 대상별 피해: 쫄 딜 순위, 그리고 '어떤 적이 등장한 시각'(그 적이 처음 맞은 시각)을 쓰는 쿨기 판정
+            "adds": sorted({r["encounter_id"] for r in mech if r["type"] == "add_damage"
+                            or (r["type"] == "cooldown_use" and r["after_target"])})}
 
 
 def track_sig(rules: dict) -> str:
@@ -184,7 +192,7 @@ def track_sig(rules: dict) -> str:
         return ""
     ids = lambda xs: ",".join(str(i) for i in sorted(xs))
     mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["type"] in ("move_after", "swap_target")]
-    return "v2|m:%s|s:%s|a:%s|d:%s|e:%s|w:%s" % (             # v2: 대상별 피해(쫄 딜) 보관
+    return "v3|m:%s|s:%s|a:%s|d:%s|e:%s|w:%s" % (             # v2: 대상별 피해(쫄 딜) 보관, v3: 대상별 첫 타격 시각
         ids(plan["move"]), ids(plan["swap"]), ids(plan["adds"]), ids({i for r in mech for i in r["debuff_ids"]}),
         ids({i for r in mech for i in r["enemy_buff_ids"]}),
         ",".join(sorted({f"{r['window']:g}" for r in mech if r["type"] == "swap_target"})))
@@ -208,6 +216,8 @@ def group_sigs(rules: dict) -> dict:
             # 적에게 걸린 버프(오색 아이기스 등)와, 기믹 전후의 위치·공격 기록
             "mech_ebuffs": ids({i for r in mech for i in r["enemy_buff_ids"] + r["shield_buff_ids"]}),
             "mech_track": track_sig(rules),
+            # 기믹 판정에 쓰는 공대원 시전(쿨기 사용 시점, 꼭 써야 하는 기술)
+            "mech_casts": ids({i for r in mech if r["type"] in ("cooldown_use", "cast_missing") for i in r["spell_ids"]}),
             "scout": ids(scout_encounters(rules))}
 
 

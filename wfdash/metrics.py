@@ -73,9 +73,9 @@ ZONE_ENCOUNTERS = {
 # 네임드 한글 이름. 하이잘 정상은 운영진이 확인한 표기, 지하 심굴은 번역 추정(인게임 표기와 다르면
 # config.yaml 의 encounter_names 에 {ID: 이름} 으로 적어 고친다).
 ENCOUNTER_KO = {
-    3337: "정상 수호자 반달라르", 3338: "늙은 어둠숨이", 3339: "잃어버린 시간의 대대", 3340: "실베스트리스 더스크송",
-    3341: "아나라 칠윈드", 3342: "장로 민데렐", 3343: "추적자 스틸윈드", 3344: "부패의 고대정령",
-    3345: "심연의 가랄리스", 3346: "카트리스", 3347: "가시의 의회", 3348: "꿈에 속박된 나이서스", 3349: "야생왕",
+    3337: "정상 수호자 반달라르", 3338: "늙은 암울잠복자", 3339: "잃어버린 시간의 대대", 3340: "실베스트리스 더스크송",
+    3341: "월식의 여사제", 3342: "장로 민데렐", 3343: "추적자 스틸윈드", 3344: "부패의 고대정령",
+    3345: "심연의 가랄리스", 3346: "카스리스", 3347: "가시의 의회", 3348: "꿈에 속박된 나이서스", 3349: "야생왕",
     3489: "공포직조자 칼리스", 3486: "장로 엉킨발톱", 3491: "서리울음", 3483: "슬픔의 샘", 3484: "아메트락스",
 }
 
@@ -643,6 +643,14 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             kicks[(fid, e.get("sourceID"))] = kicks.get((fid, e.get("sourceID")), 0) + 1
             sp = e.get("extraAbilityGameID")
             kicked_spell[(fid, sp)] = kicked_spell.get((fid, sp), 0) + 1
+        mech_casts: dict = {}
+        for e in ev.get("mech_casts") or []:
+            mech_casts.setdefault(fight_of(e), []).append(e)
+        spell_en = {int(x["id"]): x.get("name") for x in (raw.get("catalog") or {}).get("pcasts") or []
+                    if isinstance(x, dict) and x.get("id") is not None}
+        ev_kicks: dict = {}
+        for e in ev.get("interrupts") or []:
+            ev_kicks.setdefault(fight_of(e), []).append(e)
         disp: dict[tuple, int] = {}
         for e in ev.get("dispels") or []:
             k = (fight_of(e), e.get("sourceID"))
@@ -720,7 +728,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             death_ts: dict[int, list] = {}
             for e in dlist:
                 death_ts.setdefault(e.get("id"), []).append(e.get("timestamp") or 0)
-            NEW_TYPES = ("move_after", "swap_target", "hit_count", "dispel_count", "add_damage")
+            NEW_TYPES = ("move_after", "swap_target", "hit_count", "dispel_count", "add_damage",
+                         "interrupt_count", "death_by", "cooldown_use", "cast_missing")
             for rule in rules["mechanics"]:
                 if not rule["configured"] or rule["encounter_id"] not in (0, enc) or not have_mech \
                         or rule["type"] in NEW_TYPES:
@@ -820,6 +829,53 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                              adds=sorted({tname(t) for t in seen_t if t not in bosses}))
                         for pid, tot in all_by.items():
                             play(rule, "adds", pid, 0, "adds", n=add_by.get(pid, 0), total=tot)
+                elif rule["type"] == "cooldown_use" and ok("mech_casts"):
+                    sname = lambda i: rule["spell_labels"].get(i) or spell_en.get(i) or cat_names.get(i) or f"#{i}"
+                    mine_c = sorted((e for e in mech_casts.get(fid, []) if e.get("abilityGameID") in rule["spell_ids"]
+                                     and e.get("sourceID") in actors), key=lambda e: e.get("timestamp") or 0)
+                    # 지정한 적이 등장한 시각 = 그 적이 처음 맞은 시각(대상별 피해 기록)
+                    pop = None
+                    if rule["after_target"] and have_tg:
+                        want_t = rule["after_target"].casefold()
+                        hit_t = [e["first"] for e in mech_tg.get(fid, []) if e.get("first") is not None
+                                 and want_t in str((npcs.get(e["t"]) or {}).get("name") or "").casefold()]
+                        pop = min(hit_t) if hit_t else None
+                        play(rule, "cd", None, round((pop - f["startTime"]) / 1000.0, 1) if pop else 0, "info",
+                             popped=pop is not None)
+                    for e in mine_c:
+                        t_s = ((e.get("timestamp") or 0) - f["startTime"]) / 1000.0
+                        if rule["early"] and t_s <= rule["early"]:
+                            play(rule, "cd", e["sourceID"], round(t_s, 1), "early", spell=sname(e["abilityGameID"]))
+                            mech_blame.setdefault(e["sourceID"], []).append(f"{rule['label']} {rule['mistake']}")
+                        elif pop is not None and -rule["before"] * 1000 <= (e.get("timestamp") or 0) - pop <= rule["after"] * 1000:
+                            play(rule, "cd", e["sourceID"], round(t_s, 1), "ontime", spell=sname(e["abilityGameID"]),
+                                 sec=round(((e.get("timestamp") or 0) - pop) / 1000.0, 1))
+                elif rule["type"] == "cast_missing" and ok("mech_casts") and judge:
+                    used: dict[int, int] = {}
+                    for e in mech_casts.get(fid, []):
+                        if e.get("abilityGameID") in rule["spell_ids"]:
+                            used[e.get("sourceID")] = used.get(e.get("sourceID"), 0) + 1
+                    for pid in roles:                         # 이 전투에 참여한 해당 직업 전원
+                        if pid in actors and (not rule["classes"] or actors[pid].get("subType") in rule["classes"]):
+                            miss = not used.get(pid)
+                            play(rule, "nocast", pid, None, "missing" if miss else "ok", n=used.get(pid, 0))
+                            if miss:
+                                mech_blame.setdefault(pid, []).append(f"{rule['label']} {rule['mistake']}")
+                elif rule["type"] == "interrupt_count" and ok("interrupts"):
+                    cnt_k: dict[int, int] = {}                # 지정한 주문을 끊은 횟수(끊은 사람 기준)
+                    for e in ev_kicks.get(fid, []):
+                        if e.get("extraAbilityGameID") in rule["spell_ids"] and e.get("sourceID") in actors:
+                            cnt_k[e["sourceID"]] = cnt_k.get(e["sourceID"], 0) + 1
+                    for pid, n in cnt_k.items():
+                        play(rule, "count", pid, 0, "count", n=n, total=n, excluded=0)
+                elif rule["type"] == "death_by":
+                    want_kb = {n.casefold() for n in rule["names"]}
+                    for e in counted:                         # 집계 대상 사망(전멸 트라이는 앞쪽 사망만) 중 지정한 기술로 죽은 경우
+                        kb = str((e.get("killingBlow") or e.get("ability") or {}).get("name") or "")
+                        if kb.casefold() in want_kb:
+                            play(rule, "death", e["id"], round(((e.get("timestamp") or f["startTime"]) - f["startTime"]) / 1000.0, 1),
+                                 "death", ability=kb)
+                            mech_blame.setdefault(e["id"], []).append(f"{rule['label']} {rule['mistake']}")
                 elif rule["type"] == "dispel_count" and ok("dispels"):
                     cnt: dict[int, int] = {}
                     for e in mech_disp.get(fid, []):        # 아군에게 걸린 것을 풀어 준 해제만 센다(적 버프 제거는 제외)
@@ -1018,8 +1074,29 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             r_out.update({"praise": r["praise"], "desc_good":
                           "넴드가 아닌 적(쫄)에게 준 피해의 합계입니다. 소환수의 피해는 주인에게 합치고, 보호막에 흡수된 피해도 "
                           "포함합니다. 전멸한 트라이도 합산합니다."})
+        elif r["type"] == "cooldown_use":
+            n_sp = len(r["spell_ids"])
+            r_out.update({"mistake": r["mistake"], "praise": r["praise"], "early": r["early"],
+                          "after_target": r["after_target"], "after": r["after"],
+                          "spells": [r["spell_labels"].get(i) or f"#{i}" for i in r["spell_ids"]],
+                          "desc_bad": f"rules.yaml 에 적어 둔 쿨기 {n_sp}종 가운데 하나라도 전투 시작 {r['early']:g}초 안에 쓰면 "
+                                      f"'{r['mistake']}'으로 봅니다. 전투가 시작되기 전에 쓴 것은 로그에 전투 기록으로 남지 않아 "
+                                      "잡히지 않습니다." if r["early"] else "",
+                          "desc_good": f"대상이 등장한 뒤 {r['after']:g}초 안에(등장 {r['before']:g}초 전부터) 쿨기를 쓴 횟수입니다. "
+                                       "등장 시각은 그 적이 처음 맞은 시각으로 봅니다. 등장 전에 전멸한 트라이는 세지 않습니다."
+                                       if r["after_target"] else ""})
+        elif r["type"] == "cast_missing":
+            r_out.update({"mistake": r["mistake"], "desc_bad":
+                          f"이 네임드 전투에서 해당 직업({', '.join(r['classes']) or '전원'})이 이 기술을 한 번도 쓰지 않은 "
+                          f"트라이입니다. {th['min_fight_seconds']}초 미만으로 끝난 트라이는 세지 않습니다."})
+        elif r["type"] == "interrupt_count":
+            r_out.update({"praise": r["praise"], "unit": "차단", "desc_good":
+                          "이 네임드 전투에서 지정한 적 주문을 끊은 횟수입니다(끊은 사람 기준, 전멸한 트라이 포함)."})
+        elif r["type"] == "death_by":
+            r_out.update({"mistake": r["mistake"], "desc_bad":
+                          "이 기술이 마지막 타격이 되어 죽은 경우입니다. 전멸한 트라이는 집계 대상 사망(앞쪽 사망)만 봅니다."})
         elif r["type"] == "dispel_count":
-            r_out.update({"praise": r["praise"], "desc_good":
+            r_out.update({"praise": r["praise"], "unit": "해제", "desc_good":
                           "이 네임드 전투에서 아군에게 걸린 것을 풀어 준 해제 횟수 전체입니다(적의 버프를 지운 것은 제외)."
                           + (" 실수 탭에서 '본진에서 풀림'으로 잡힌 해제는 뺍니다." if r["exclude_key"] else "")})
         elif r["type"] != "scout":

@@ -204,6 +204,7 @@ def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: d
     deb_ids = sorted({i for m in mech for i in m["debuff_ids"]})
     dmg_ids = sorted({i for m in mech for i in m["damage_ids"]})
     eb_ids = sorted({i for m in mech for i in m["enemy_buff_ids"] + m["shield_buff_ids"]})
+    mc_ids = sorted({i for m in mech if m["type"] in ("cooldown_use", "cast_missing") for i in m["spell_ids"]})
     avoid_ids, kick_ids = rule_ids(rules, "avoidable"), rule_ids(rules, "must_interrupt")
     buff_ids, res_ids = rule_ids(rules, "casts", "buff"), rule_ids(rules, "casts", "resource")
     # (항목, 받는 방법, 실패해도 넘어갈지, 실패 시 안내)
@@ -232,6 +233,9 @@ def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: d
         # 적에게 걸리고 풀린 버프(보호막 등): '걸리면 바로 쳐야 하는' 기믹의 시작·끝 시각
         ("mech_ebuffs", lambda: ev_("Buffs", eb_ids, hostility="Enemies") if eb_ids else [],
          "해당 기믹은 '미확인'으로 표시됩니다"),
+        # 기믹 판정용 공대원 시전: 쿨기를 언제 썼는지, 꼭 써야 하는 기술(덫·토템)을 썼는지
+        ("mech_casts", lambda: ev_("Casts", mc_ids, 'type = "cast"') if mc_ids else [],
+         "해당 항목은 '미확인'으로 표시됩니다"),
         ("avoid", lambda: ev_("DamageTaken", avoid_ids) if avoid_ids else [], None),
         ("enemy_casts", lambda: ev_("Casts", kick_ids, 'type = "cast"', hostility="Enemies") if kick_ids else [], None),
     ]
@@ -363,7 +367,7 @@ def _mech_track(wcl: WCL, code: str, fights: list[dict], rules: dict, events: di
             raise
         except (WCLError, KeyError, TypeError) as e:
             print(f"::warning::{code} 적·소환수 목록 조회 실패 — 넴드는 피해량 순위로 가립니다: {e}")
-        add_set, agg = set(add_ids), {}
+        add_set, agg, first = set(add_ids), {}, {}
         for e in done:
             src = e.get("sourceID")
             pid = src if src in players else owner.get(src)
@@ -371,9 +375,12 @@ def _mech_track(wcl: WCL, code: str, fights: list[dict], rules: dict, events: di
             if e.get("fight") not in add_set or pid is None or tgt is None or tgt in players or tgt in owner:
                 continue
             amt = int(e.get("amount") or 0) + int(e.get("absorbed") or 0)
+            k = (e["fight"], pid, tgt)
+            first[k] = min(first.get(k, ts(e)), ts(e))       # 그 적을 처음 친 시각(적이 등장한 시각을 가늠하는 데 쓴다)
             if amt > 0:
-                agg[(e["fight"], pid, tgt)] = agg.get((e["fight"], pid, tgt), 0) + amt
-        targets = [{"fight": f, "p": pid, "t": tgt, "a": a} for (f, pid, tgt), a in sorted(agg.items())]
+                agg[k] = agg.get(k, 0) + amt
+        targets = [{"fight": f, "p": pid, "t": tgt, "a": agg.get((f, pid, tgt), 0), "first": t0}
+                   for (f, pid, tgt), t0 in sorted(first.items())]
         used = {str(x["t"]) for x in targets}
         npcs = {k: v for k, v in npcs.items() if k in used}
     return pos, acts, targets, npcs
@@ -411,7 +418,9 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
                                        # 적에게 걸린 버프: '보호막이 걸리면 바로 쳐야 하는' 기믹의 시작 시각
                                        ("ebuffs", "Buffs", None, False, "Enemies"),
                                        # 공대원이 준 피해(위치 포함): 대상 전환이 늦은 사람, 이동 여부 확인
-                                       ("done", "DamageDone", None, True, "Friendlies")):
+                                       ("done", "DamageDone", None, True, "Friendlies"),
+                                       # 적의 시전: 등장·단계 전환 같은 '언제'를 알아내는 데 쓴다
+                                       ("ecasts", "Casts", None, False, "Enemies")):
         try:
             out[key] = wcl.events(code, ids, end, dtype, hostility=host, filter_expr=flt, resources=res)
         except WCLPointsError:
@@ -420,9 +429,19 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
             print(f"::warning::{code} 자료 수집({dtype}) 실패: {e}")
             out[key] = None
     out = _slim_events(out)
+    try:                                            # 적 이름(누가 누구인지) — 실패해도 진행
+        data, _ = wcl.query(Q_ACTORS, {"code": code})
+        md = ((data.get("reportData") or {}).get("report") or {}).get("masterData") or {}
+        out["npcs"] = {str(a["id"]): {"name": a.get("name"), "gameID": a.get("gameID"), "subType": a.get("subType")}
+                       for a in md.get("npcs") or [] if a.get("id") is not None}
+    except WCLPointsError:
+        raise
+    except (WCLError, KeyError, TypeError) as e:
+        print(f"::warning::{code} 자료 수집(적 목록) 실패: {e}")
+        out["npcs"] = {}
     try:
         data, _ = wcl.query(Q_ABILITIES, {"code": code})
-        seen = {e.get("abilityGameID") for rows in out.values() for e in rows or []}
+        seen = {e.get("abilityGameID") for rows in out.values() if isinstance(rows, list) for e in rows}
         out["names"] = {str(a["gameID"]): a.get("name")
                         for a in (data["reportData"]["report"]["masterData"].get("abilities") or [])
                         if a.get("gameID") in seen}
@@ -530,7 +549,7 @@ def _probe(full_events: dict) -> dict:
 
 
 EVENT_GROUPS = ("combatant", "interrupts", "dispels", "casts", "buff_uses", "resources",
-                "mech_debuffs", "mech_damage", "mech_pos", "avoid", "enemy_casts", "mech_ebuffs")
+                "mech_debuffs", "mech_damage", "mech_pos", "avoid", "enemy_casts", "mech_ebuffs", "mech_casts")
 
 
 def stale_groups(cached: dict | None, rules: dict) -> set:
