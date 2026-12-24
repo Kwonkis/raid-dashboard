@@ -350,10 +350,11 @@ mechanics:
     type: cooldown_use
     early_seconds: 10
     mistake: 시작 10초 내 사용
-    after_target: Kathris     # 로그의 적 이름에 이 글자가 들어 있으면 그 적이 처음 맞은 시각을 '등장'으로 본다
+    after_target: Kathris     # 로그의 적 이름에 이 글자가 들어 있는 적에게 실제 피해가 들어가기 시작한 시각을 '등장'으로 본다
     after_seconds: 10
     praise: 카스리스 등장 때 사용
-    spell_ids: [12328, 1719, 13750, 13877, 14177, 12042, 12043, 3045, 10060, 1251940, 1251932, 1259799, 18288]
+    spell_ids: [12328, 1719, 13750, 13877, 14177, 12042, 12043, 3045, 10060, 1251940, 1251932, 1259799, 18288,
+                1291101, 1318944, 1291097, 1287840, 425336, 16166]
     spell_labels:
       12328: 죽음의 소원
       1719: 무모한 희생
@@ -368,7 +369,15 @@ mechanics:
       1251932: 상급 주문 작렬 물약
       1259799: 엘룬의 빛
       18288: 저주 증폭
-    # 사용 장신구는 주문 ID 를 확인한 뒤 위 두 목록에 추가합니다
+      # 사용 장신구·기타(2026-12-24 추가). 한글 이름을 몰라 로그의 영어 이름 그대로 적었습니다 — 바꿔 적어도 됩니다
+      1291101: Analyzing Weaknesses      # 캐스터 딜 장신구(사제·흑마·법사가 사용)
+      1318944: Blackhand's Breadth       # 물리 딜 장신구(사냥꾼·주술사·도적·성기사·드루이드가 사용)
+      1291097: Damage Sigmoid            # 전사가 사용
+      1287840: Eye of the Beast          # 5분 간격(흑마·사제·주술사가 사용)
+      425336: Rage of the Farseer        # 주술사, 3분 간격
+      16166: Lightning Mastery           # 주술사, 2분 간격
+    # 제외하기로 한 것: Burst of Knowledge(15646), Sanctified Orb(24865), Shifting Power(1322605),
+    #                  Serenity(1291103), Stabilized(1291105), Eureka!(1259823 등 5종)
 
   # 카스리스 — 실수: 냉기의 덫을 한 번도 안 쓴 사냥꾼, 진동의 토템을 한 번도 안 쓴 주술사
   - key: kathris_frost_trap
@@ -386,17 +395,76 @@ mechanics:
     spell_ids: [8143]
     mistake: 시전 없음
 
-  # ── 자료 수집(2026-12-24, 2차): 아래 세 네임드의 나머지 항목 기준을 실제 기록으로 정하기 위한 임시 항목 ──
-  #    기준이 확정되면 지웁니다.
-  - key: scout_gharalis
-    label: (자료 수집) 심연의 가랄리스 — 악취나는 독기, 쿨기 사용 시점
-    encounter_id: 3345        # Gharalis the Abyssal
-    type: scout
-  - key: scout_kathris
-    label: (자료 수집) 카스리스 — 영혼의 사슬, 냉기의 덫·진동의 토템
-    encounter_id: 3346        # Kathris the Haunted
-    type: scout
-  - key: scout_anara
-    label: (자료 수집) 월식의 여사제 — 달의 징표, 붕괴하는 별
-    encounter_id: 3341        # Anara Chillwind
-    type: scout
+  # ── 2026-12-24 추가(3차): 가랄리스·카스리스·월식의 여사제의 이동 항목 (수집 기록으로 주문 ID 확인) ──
+  # 심연의 가랄리스 — 악취나는 독기(Reeking Miasma): 걸린 사람 주변에 2초마다 피해. 물에 들어가면 사라진다
+  - key: miasma_move
+    label: 악취나는 독기
+    encounter_id: 3345
+    type: move_after
+    roles: [healer, dps]      # 탱커는 판정하지 않는다(지우면 전원 판정)
+    debuff_ids: [1298627]
+    damage_ids: [1298630]     # 2초마다 퍼지는 피해 — 걸린 사람 자신도 맞으므로 그 위치로 움직임을 본다
+    burst_check: false        # 이 피해는 '끝날 때의 폭발'이 아니다
+    slow_seconds: 2           # 실수: 걸린 뒤 2초가 지나도 제자리
+    mistake: 2초 내 이동 없음
+  - key: miasma_clear
+    label: 악취나는 독기
+    encounter_id: 3345
+    type: debuff_clear
+    debuff_ids: [1298627]
+    clear_seconds: 4          # 잘한 점: 걸린 뒤 4초 안에 디버프를 없앰(물에 들어감)
+    praise: 4초 내 제거
+
+  # 카스리스 — 영혼의 사슬(Soul Tether): 시전이 끝나면 여러 명에게 Soul Rip 디버프가 5초 걸리고,
+  #   끝날 때 각자 자리에서 터져(Fractured Soul) 가까이 있는 사람이 함께 맞는다
+  - key: soul_tether_move
+    label: 영혼의 사슬
+    encounter_id: 3346
+    type: move_after
+    roles: [healer, dps]      # 탱커는 판정하지 않는다(지우면 전원 판정)
+    debuff_ids: [1269555, 1286298, 1286299]
+    damage_ids: [1269557]     # 끝날 때의 폭발. 제자리였어도 자기 폭발에 다른 사람이 안 맞았으면 실수로 보지 않는다
+    slow_seconds: 1.5         # 실수: 걸린 뒤 1.5초가 지나도 제자리
+    mistake: 1.5초 내 이동 없음
+
+  # 월식의 여사제 — 달의 징표(Lunar Mark): 걸린 사람에게 1초마다 피해(그 위치로 움직임을 본다)
+  - key: lunar_mark_move
+    label: 달의 징표
+    encounter_id: 3341
+    type: move_after
+    roles: [healer, dps]      # 탱커는 판정하지 않는다(지우면 전원 판정)
+    debuff_ids: [1271351]
+    damage_ids: [1271351]
+    burst_check: false
+    slow_seconds: 2           # 실수: 걸린 뒤 2초가 지나도 제자리
+    quick_seconds: 1          # 잘한 점: 걸린 뒤 1초 안에 이동
+    mistake: 2초 내 이동 없음
+    praise: 1초 내 이동
+  # 암영의 징표(Umbral Mark): 달의 징표와 짝인 디버프 — 같은 기준으로 본다
+  - key: umbral_mark_move
+    label: 암영의 징표
+    encounter_id: 3341
+    type: move_after
+    roles: [healer, dps]      # 탱커는 판정하지 않는다(지우면 전원 판정)
+    debuff_ids: [1271352]
+    damage_ids: [1271352]
+    burst_check: false
+    slow_seconds: 2
+    quick_seconds: 1
+    mistake: 2초 내 이동 없음
+    praise: 1초 내 이동
+  # 붕괴하는 별(Collapsing Star): 별이 떨어진 구역 안에 있는 동안 디버프가 걸리고 2초마다 피해
+  - key: collapsing_star_move
+    label: 붕괴하는 별
+    encounter_id: 3341
+    type: move_after
+    roles: [healer, dps]      # 탱커는 판정하지 않는다(지우면 전원 판정)
+    debuff_ids: [1271414]
+    damage_ids: [1271414]
+    burst_check: false
+    exit_on_remove: true      # 디버프가 풀린 것 = 구역을 벗어난 것
+    min_exposure_seconds: 0.5 # 0.5초 미만으로 스친 경우는 집계하지 않는다
+    slow_seconds: 2
+    quick_seconds: 1
+    mistake: 2초 내 이동 없음
+    praise: 1초 내 이동
