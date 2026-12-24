@@ -190,6 +190,9 @@ must_interrupt:
 #  type: swap_target → 적에게 버프(보호막)가 걸리면 바로 그 적을 쳐야 하는 기믹. window_seconds 안에 공격이 없으면 실수
 #  type: hit_count → 맞은 횟수만 셉니다(실수 여부는 가리지 않음)
 #  type: dispel_count → 그 네임드 전투의 해제 횟수(잘한 점 탭). exclude_mistakes_of 에 적은 기믹의 실수 해제는 뺍니다
+#  type: add_damage → 쫄 딜(넴드가 아닌 적에게 준 피해) 순위(잘한 점 탭). 넴드는 로그가 'Boss'로 분류한 적입니다.
+#      분류가 틀리면 boss_names: [로그의 영어 이름, …] 으로 직접 지정합니다. boss_count 는 분류 정보가 없을 때만 씁니다
+#  top: 잘한 점 탭에서 몇 위까지 보여 줄지(기본 3, 동률은 함께 표시). 잘한 점 항목 전부에 적용됩니다
 #  type: scout → 규칙을 만들기 전 자료 수집용. 그 네임드의 디버프·받은 피해·시전(위치)·적 버프·준 피해 기록을
 #      통째로 받아 둡니다. (기록이 커서 규칙을 확정한 뒤에는 지웁니다. 화면에는 표시되지 않습니다)
 mechanics:
@@ -212,7 +215,13 @@ mechanics:
     min_near: 3               # 디버프 없는 공대원이 이 인원 이상 있었으면 '본진에서 풀림'
 
   # ── 2026-12-24 추가: 실수 탭 항목과 잘한 점 탭 ─────────────────────────────────────────────
-  # 정상 수호자 반달라르 — 잘한 점: 천상의 격노가 걸린 뒤 1초 안에 이동
+  # 정상 수호자 반달라르 — 잘한 점: 쫄 딜 순위 / 천상의 격노가 걸린 뒤 1초 안에 이동
+  - key: bandalar_adds
+    label: 쫄 딜
+    encounter_id: 3337
+    type: add_damage
+    praise: 쫄 딜
+    boss_count: 1             # 로그에 넴드 분류가 없을 때만: 피해를 가장 많이 받은 1개를 넴드로 본다
   - key: celestial_wrath_move
     label: 천상의 격노
     encounter_id: 3337
@@ -237,7 +246,18 @@ mechanics:
     praise: 해제 횟수
     exclude_mistakes_of: mycosis   # 실수 탭에서 '본진에서 풀림'으로 잡힌 해제는 세지 않는다
 
-  # 잃어버린 시간의 대대
+  # 잃어버린 시간의 대대 — 잘한 점: 쫄 딜 순위(넴드 3명 제외) / 해제 순위
+  - key: battalion_adds
+    label: 쫄 딜
+    encounter_id: 3339
+    type: add_damage
+    praise: 쫄 딜
+    boss_count: 3             # 로그에 넴드 분류가 없을 때만: 피해를 가장 많이 받은 3개를 넴드로 본다
+  - key: battalion_dispels
+    label: 해제
+    encounter_id: 3339
+    type: dispel_count
+    praise: 해제 횟수
   - key: arcane_bloom
     label: 신비한 개화          # 영어 로그 이름: Arcane Bloom. 5초 뒤 걸린 사람 자리에서 터진다
     encounter_id: 3339
@@ -265,7 +285,12 @@ mechanics:
     damage_ids: [1291088]
     mistake: 맞음
 
-  # 실베스트리스 더스크송
+  # 실베스트리스 더스크송 — 잘한 점: 해제 순위
+  - key: sylvestris_dispels
+    label: 해제
+    encounter_id: 3340
+    type: dispel_count
+    praise: 해제 횟수
   - key: rain_of_arrows
     label: 화살의 비            # Rain of Arrows — 구역 안에 있는 동안 디버프가 걸리고 1초마다 피해
     encounter_id: 3340
