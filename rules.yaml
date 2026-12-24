@@ -271,6 +271,7 @@ mechanics:
     encounter_id: 3340
     type: move_after
     trigger: first_hit
+    roles: [healer, dps]      # 탱커는 자리를 지켜야 할 수 있어 판정하지 않는다(실수·잘한 점 모두)
     debuff_ids: [1272606]
     damage_ids: [1272606]
     slow_seconds: 3           # 실수: 첫 피해 뒤 3초가 지나도 제자리
