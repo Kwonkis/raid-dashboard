@@ -1058,8 +1058,14 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                                 continue                   # 적 목록을 아직 받지 못했으면 판정하지 않는다
                         n_app, over, tot = _mech_holds(rule, f, mech_ebf.get(fid, []), mech_eh.get(fid, []), only, npcs)
                     play(rule, "blame", None, 0, "info", n=n_app, over=len(over), sec=round(tot["sec"], 1), ticks=tot["ticks"])
+                    # 귀책자가 이 전투에서 그 디버프·버프를 지운 횟수(개인별 점수에서 '가장 적게 지운 사람'을 가릴 때 쓴다)
+                    rm_ids = set(rule["debuff_ids"]) | set(rule["enemy_buff_ids"])
+                    rm_by: dict[int, int] = {}
+                    for e in mech_disp.get(fid, []):
+                        if e.get("extraAbilityGameID") in rm_ids:
+                            rm_by[e.get("sourceID")] = rm_by.get(e.get("sourceID"), 0) + 1
                     for pid in _blamed(rule, actors, roles, None, 0):      # 이 트라이에 참여한 귀책자(트라이당 평균의 분모)
-                        play(rule, "blame", pid, None, "present")
+                        play(rule, "blame", pid, None, "present", rm=rm_by.get(pid, 0))
                     for inc in over:
                         t_s = round((inc["at"] - f["startTime"]) / 1000.0, 1)
                         victim = actors[inc["pid"]]["name"] if inc.get("pid") in actors else inc.get("victim")
@@ -1410,7 +1416,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             "region": str(cfg["guild"]["region"]).upper(), "server": cfg["guild"]["server_slug"],
             "generated_at": datetime.now(timezone(timedelta(hours=cfg["week"]["utc_offset_hours"]))).strftime("%Y-%m-%d %H:%M"),
             "guild_url": f"https://{site_host}/guild/id/{cfg['guild']['id']}",
-            "demo": demo, "parses": rankings_seen, "thresholds": th,
+            "demo": demo, "parses": rankings_seen, "thresholds": th, "scoring": C.load_scoring(),
         },
         "weeks": [{"key": k, "label": v} for k, v in sorted(weeks.items()) if k in used_weeks or not fights_out],
         "encounters": sorted(encounters.values(), key=lambda e: e["first_seen"]),

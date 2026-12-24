@@ -80,6 +80,27 @@ def load_config(path: Path | None = None) -> dict:
     return _merge(DEFAULTS, user)
 
 
+# 개인별 판정 점수(공대 현황)의 배점과 감점 단가. rules.yaml 의 scoring 에 적은 값이 이 기본값을 덮어쓴다
+SCORING_DEFAULT = {
+    "tactics": 50, "log": 20, "ready": 30,      # 배점: 택틱 준수, 로그 점수, 준비도
+    "item_top": 3.0, "item_step": 0.15,         # 택틱 항목 하나에서 1위가 받는 점수와, 한 순위마다 줄어드는 점수(잘한 점은 +, 실수는 −)
+    "rank_step": 2.0,                           # 택틱 순위 한 칸마다 낮아지는 점수(1위 tactics 점, 2위 tactics − rank_step 점 …)
+    "mistake_dispeller": 0.3,                   # '본진에서 풀림'에서 해제한 사람으로 잡힌 1건을 몇 건으로 셀지(해제를 많이 할수록 불리해서 낮게)
+    "shared": 0.1, "shared_cap": 1.5,           # 공동 귀책: 그 디버프·버프를 가장 적게 지운 귀책자만, 1건당 / 항목당 상한
+    "min_tries_pct": 50,                        # 그 주 트라이의 이 비율(%) 이상 뛴 사람만 순위에 올린다
+}
+
+
+def load_scoring(path: Path | None = None) -> dict:
+    path = path or ROOT / "rules.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    out = dict(SCORING_DEFAULT)
+    for k, v in ((raw or {}).get("scoring") or {}).items():
+        if k in out and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+            out[k] = float(v)
+    return out
+
+
 def load_rules(path: Path | None = None) -> dict:
     path = path or ROOT / "rules.yaml"
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
