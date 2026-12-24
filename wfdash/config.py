@@ -124,6 +124,11 @@ def normalize_rules(raw: dict | None) -> dict:
                 "run_speed": float(r.get("run_speed") or 7.5),          # 달리기 속도(m/초) — 출발 시각 역산용
                 "tolerance": float(r.get("tolerance_seconds", 0.3)),    # 기록 간격(약 1초) 때문에 두는 여유
                 "exclude_key": str(r.get("exclude_mistakes_of") or ""),
+                # 이동 판정 보조 설정
+                "burst_check": bool(r.get("burst_check", True)),        # damage_ids 를 '끝날 때의 폭발'로 볼지
+                "exit_on_remove": bool(r.get("exit_on_remove", False)),  # 디버프가 풀린 것을 '구역을 벗어남'으로 볼지
+                "min_exposure": float(r.get("min_exposure_seconds", 0.5)),  # 이보다 짧게 스친 경우는 집계하지 않음
+                "clear": float(r.get("clear_seconds") or 0),             # type: debuff_clear — 이 시간 안에 디버프를 없앰
                 # 잘한 점 탭: 몇 위까지 보여 줄지 / 쫄 딜(type: add_damage)에서 넴드로 볼 대상
                 "top": int(r.get("top") or 3),
                 "boss_names": [str(n).strip() for n in (r.get("boss_names") or []) if str(n).strip()],
@@ -192,7 +197,7 @@ def track_sig(rules: dict) -> str:
         return ""
     ids = lambda xs: ",".join(str(i) for i in sorted(xs))
     mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["type"] in ("move_after", "swap_target")]
-    return "v3|m:%s|s:%s|a:%s|d:%s|e:%s|w:%s" % (             # v2: 대상별 피해(쫄 딜) 보관, v3: 대상별 첫 타격 시각
+    return "v4|m:%s|s:%s|a:%s|d:%s|e:%s|w:%s" % (             # v2: 대상별 피해(쫄 딜), v4: 적이 맞기 시작한 시각들
         ids(plan["move"]), ids(plan["swap"]), ids(plan["adds"]), ids({i for r in mech for i in r["debuff_ids"]}),
         ids({i for r in mech for i in r["enemy_buff_ids"]}),
         ",".join(sorted({f"{r['window']:g}" for r in mech if r["type"] == "swap_target"})))

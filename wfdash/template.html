@@ -569,9 +569,9 @@ function zoneSeg(){                               // 존 선택 버튼(공대 �
     h("button", {"aria-pressed": String(z.id === state.zone), onclick: () => { state.zone = z.id; render(); }}, z.name)));
 }
 /* ---------- 개인 단위 기믹 기록(실수 탭의 추가 항목 · 잘한 점 탭) ---------- */
-const IND_TYPES = ["move_after", "swap_target", "hit_count", "dispel_count", "add_damage", "interrupt_count", "death_by", "cooldown_use", "cast_missing"];
+const IND_TYPES = ["move_after", "swap_target", "hit_count", "dispel_count", "add_damage", "interrupt_count", "death_by", "cooldown_use", "cast_missing", "debuff_clear"];
 const isBadRule = r => (r.type === "move_after" && r.slow > 0) || r.type === "swap_target" || r.type === "hit_count" || r.type === "death_by" || (r.type === "cooldown_use" && r.early > 0) || r.type === "cast_missing";
-const isGoodRule = r => (r.type === "move_after" && r.quick > 0) || r.type === "dispel_count" || r.type === "add_damage" || r.type === "interrupt_count" || (r.type === "cooldown_use" && !!r.after_target);
+const isGoodRule = r => (r.type === "move_after" && r.quick > 0) || r.type === "dispel_count" || r.type === "add_damage" || r.type === "interrupt_count" || (r.type === "cooldown_use" && !!r.after_target) || r.type === "debuff_clear";
 // 순위 매기기: 값이 큰 순서, 동률은 같은 순위(1, 1, 3 …). top 위까지만 남긴다(동률이면 함께 남김)
 function rankTop(rows, value, top){
   const sorted = [...rows].sort((a,b) => value(b) - value(a) || a.name.localeCompare(b.name));
@@ -732,12 +732,24 @@ function viewGood(){
     const sub = [h("h3", null, e.name)];
     for (const r of rules){
       const mine = plays.filter(m => m.enc === e.id && m.key === r.key);
+      if (r.type === "debuff_clear"){
+        const g = {};
+        for (const m of mine){ const x = (g[m.name] = g[m.name] || {name:m.name, list:[], chances:0}); x.chances++; if (m.verdict === "fast") x.list.push(m); }
+        const fast = mine.filter(m => m.verdict === "fast").length, {rows, total} = rankTop(Object.values(g).filter(x => x.list.length), x => x.list.length, r.top);
+        sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, `${r.label} ${r.praise} `), mine.length
+          ? `걸림 ${mine.length}회 중 ${r.clear}초 안에 없앤 ${fast}회 · 더 걸린 ${mine.length - fast}회` : "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음)"));
+        if (r.desc_good) sub.push(h("p", {class:"note"}, r.desc_good));
+        if (rows.length) sub.push(dataTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"횟수",cls:"num"},{label:"걸린 횟수",cls:"num"},{label:"발생 (트라이 · 시각 · 없애는 데 걸린 시간)",cls:"txt"}],
+          rows.map(x => ({cells:[fmt(x.rank), whoCell(x.name), fmt(x.list.length), `${x.chances}회 중`, occList(when, x.list, m => `${m.sec}초`)]}))));
+        const tn = topNote(r, rows.length, total); if (tn) sub.push(tn);
+        continue;
+      }
       if (r.type === "cooldown_use"){
-        const info = mine.filter(m => m.verdict === "info"), popped = info.filter(m => m.popped).length, g = {};
+        const info = mine.filter(m => m.verdict === "info"), popped = sum(info.map(m => +m.popped || 0)), g = {};
         for (const m of mine){ if (m.verdict !== "ontime") continue; const x = (g[m.name] = g[m.name] || {name:m.name, list:[], tries:new Set()}); x.list.push(m); x.tries.add(m.report+"#"+m.fight); }
         const all = Object.values(g), {rows, total} = rankTop(all, x => x.list.length, r.top);
         sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, `${r.label} ${r.praise} `), info.length
-          ? `트라이 ${info.length}회 중 대상이 등장한 ${popped}회 — 등장 때 쿨기를 쓴 사람 ${all.length}명`
+          ? `트라이 ${info.length}회 · 대상 등장 ${popped}회 — 등장 때 쿨기를 쓴 사람 ${all.length}명`
           : "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음)"));
         if (r.desc_good) sub.push(h("p", {class:"note"}, r.desc_good));
         if (rows.length) sub.push(dataTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"쓴 쿨기 수",cls:"num"},{label:"트라이",cls:"num"},{label:"발생 (트라이 · 시각 · 기술 · 등장 기준 초)",cls:"txt"}],
