@@ -183,8 +183,8 @@ must_interrupt:
 #  디버프가 없는 사람이 그 피해를 입으면 '실수가 난 폭발'로 봅니다.
 #  누구의 실수인지는 근거(위치·피해 출처)가 있을 때만 이름을 붙이고, 없으면 '특정 불가'로 남깁니다.
 #  type: dispel_out → 걸린 사람이 본진에서 빠진 뒤 해제받아야 하는 기믹 (radius, min_near 로 기준 조정)
-#  type: scout → 규칙을 만들기 전 자료 수집용. 그 네임드의 디버프·받은 피해·위치 기록을 통째로 받아 둡니다.
-#      (기록이 커서 규칙을 확정한 뒤에는 지웁니다. 화면에는 표시되지 않습니다)
+#  type: scout → 규칙을 만들기 전 자료 수집용. 그 네임드의 디버프·받은 피해·시전(위치)·적 버프·준 피해 기록을
+#      통째로 받아 둡니다. (기록이 커서 규칙을 확정한 뒤에는 지웁니다. 화면에는 표시되지 않습니다)
 mechanics:
   - key: celestial_wrath
     label: 천상의 격노
@@ -203,3 +203,17 @@ mechanics:
     damage_ids: [1258971]     # 걸린 사람에게 1초마다 들어오는 피해 — 그 기록의 위치로 걸린 사람 자리를 안다
     radius: 8                 # 해제 순간 이 거리(미터) 안에
     min_near: 3               # 디버프 없는 공대원이 이 인원 이상 있었으면 '본진에서 풀림'
+  # ── 자료 수집(2026-12-24): 실수 탭 추가 기믹·잘한 점 탭의 판정 기준을 실제 기록으로 정하기 위한 임시 항목 ──
+  #    기준이 확정되면 아래 세 항목은 지웁니다.
+  - key: scout_bandalar
+    label: (자료 수집) 반달라르 — 천상의 격노 후 이동
+    encounter_id: 3337        # Bandalar, Summit Guardian
+    type: scout
+  - key: scout_battalion
+    label: (자료 수집) 잃어버린 시간의 대대 — 신비한 개화·오색 아이기스·바위 던지기
+    encounter_id: 3339        # Time-Lost Battalion
+    type: scout
+  - key: scout_sylvestris
+    label: (자료 수집) 실베스트리스 더스크송 — 화살의 비
+    encounter_id: 3340        # Sylvestris Dusksong
+    type: scout
