@@ -199,10 +199,18 @@ must_interrupt:
 #  type: enemy_buff_hold → 적에게 걸리면 지워야 하는 버프. hold_seconds 이상 유지되거나, tick_heal_ids 의 치유 틱이
 #      min_ticks 번 이상 들어가면 귀책자에게 한 건씩(실수 탭)
 #      귀책자: blame_names(캐릭터 이름, 띄어쓰기 무시·앞부분만 적어도 됨), blame_classes(직업), blame_specs(그 전투의 특성)
-#      unverified: true → 화면에 '(검증 전)'으로 표시하고 인원별 '기믹 실수' 합계에는 넣지 않습니다
+#      실수 탭에는 귀책자별로 '건수 · 참여 트라이 · 트라이당 평균'만 보이고, 발생 목록은 접혀 있습니다
+#      only_bosses: true → 넴드에게 걸린 것만 봅니다(쫄에게 걸린 것은 세지 않음)
+#      여러 명이 함께 책임지는 항목이라 인원별 '기믹 실수' 합계에는 넣지 않습니다. 넣으려면 personal_total: true
+#      unverified: true → 화면에 '(검증 전)'으로 표시합니다(실제 기록으로 확인하기 전의 항목)
 #  hit_count 에 roles 를 적으면 그 역할만 셉니다(예: roles: [healer, dps] → 탱커 제외)
+#      merge_seconds: 2 → 2초 안에 이어서 찍힌 피해 기록은 한 번으로 셉니다(한 번의 시전이 여러 번 찍히는 기술)
 #  interrupt_count 에 spell_ids 를 비워 두면 그 네임드 전투의 차단 전체를 셉니다
 #  add_damage 에 bottom: 3 을 적으면 실수 탭에 '쫄 딜 낮은 순위'(bottom_roles 끼리, 기본 딜러)도 표시합니다
+#      bottom_exclude_melee: true → 낮은 순위 비교에서 근접 딜러(전사·도적·고양·야성·징벌)를 뺍니다
+#  add_damage 에 target_names(로그의 영어 이름)를 적으면 쫄 전체가 아니라 그 적에게 준 피해만 셉니다
+#      (그 적이 나오지 않은 트라이는 세지 않습니다)
+#  type: heal_target → target_names 의 아군 NPC 를 치유한 양 순위(잘한 점 탭). 초과 치유는 빼고 셉니다
 #  type: cooldown_use → spell_ids 의 쿨기를 언제 썼는지. early_seconds 안에 쓰면 실수 탭,
 #      after_target(적의 영어 이름 일부)이 등장한 뒤 after_seconds 안에 쓰면 잘한 점 탭. spell_labels 는 화면에 보일 이름
 #  type: cast_missing → classes 직업이 spell_ids 기술을 그 전투에서 한 번도 안 쓰면 실수 탭
@@ -489,16 +497,32 @@ mechanics:
     damage_ids: [1306811, 1306794]
     mistake: 맞음
   - key: minderel_cyclone
-    label: 태풍의 바람          # Cyclonic Winds
+    label: 태풍의 바람          # Cyclonic Winds — 민데렐의 Cyclone(1289916) 시전에 휘말리면 걸립니다
     encounter_id: 3342
     type: hit_count
     damage_ids: [1289941]
+    merge_seconds: 2          # 한 번 휘말리면 피해 기록이 0.1초 간격으로 4개 찍혀서, 이어진 기록은 한 번으로 셉니다
     mistake: 맞음
   - key: minderel_dispels
     label: 해제
     encounter_id: 3342
     type: dispel_count
     praise: 해제 횟수
+  # 쫄 딜: 장로 민데렐·사냥꾼 실난드리스·사냥꾼 아엘란드라를 뺀 나머지
+  # (12/19 기록의 쫄: Druid of the Talon, Druid of the Claw, Blackthorne Sentinel)
+  - key: minderel_adds
+    label: 쫄 딜
+    encounter_id: 3342
+    type: add_damage
+    praise: 쫄 딜
+    boss_names: [Elder Minderel, Huntress Sylandris, Huntress Aelandra]
+  # 알라로(Ala'ro)에게 한 치유량
+  - key: minderel_alaro_heal
+    label: 알라로 치유
+    encounter_id: 3342
+    type: heal_target
+    praise: 치유량
+    target_names: ["Ala'ro"]
 
   # 추적자 스틸윈드
   - key: stillwind_blades
@@ -569,8 +593,39 @@ mechanics:
     encounter_id: 3349
     type: dispel_count
     praise: 해제 횟수
+  # 야생 정령(Wild Spirit) 딜: 높은 순위는 잘한 점 탭, 낮은 순위(근접 딜러를 뺀 딜러끼리)는 실수 탭
+  - key: wildking_spirit_damage
+    label: 야생 정령 딜
+    encounter_id: 3349
+    type: add_damage
+    praise: 야생 정령 딜
+    mistake: 야생 정령 딜 낮음
+    target_names: [Wild Spirit]
+    bottom: 3
+    bottom_roles: [dps]
+    bottom_exclude_melee: true
+  # 비단무덤(Silken Tomb) 딜: 높은 순위는 잘한 점 탭, 낮은 순위(딜러끼리)는 실수 탭
+  - key: wildking_tomb_damage
+    label: 비단무덤 딜
+    encounter_id: 3349
+    type: add_damage
+    praise: 비단무덤 딜
+    mistake: 비단무덤 딜 낮음
+    target_names: [Silken Tomb]
+    bottom: 3
+    bottom_roles: [dps]
+  # 야생 정령의 폭발(Detonate)에 맞은 횟수.
+  # 로그에는 '누구에게 닿아서 터졌는지'가 남지 않습니다(12/19 폭발 13번 중 6번은 폭발과 동시에 주시가 풀린 사람이
+  # 맞은 사람 명단에 없음). 그래서 닿은 사람을 가리지 않고 폭발에 맞은 사람을 셉니다
+  - key: wildking_detonate
+    label: 야생 정령 폭발
+    encounter_id: 3349
+    type: hit_count
+    damage_ids: [1269508]
+    mistake: 맞음
 
-  # ── 2026-12-24 추가(5차): 귀책 항목. 실제 기록으로 검증하기 전이라 unverified: true 로 둡니다 ──────────
+  # ── 2026-12-24 추가(5차): 귀책 항목. 12/19 실제 기록과 대조해 확인했습니다(6차에서 unverified 해제) ─────────
+  #    틱이 들어가는 시점(실측): 곤충떼·악성 종양은 걸리는 순간 1틱, 그 뒤 3초마다 / 달빛섬광·회복은 3초 뒤부터 3초마다
   # 가시의 의회 — 맹공격(Tiger's Fury)이 2초 이상 유지 → 사냥꾼·조화 드루이드 귀책
   - key: council_tigers_fury
     label: 맹공격
@@ -581,7 +636,6 @@ mechanics:
     blame_classes: [Hunter]
     blame_specs: [Balance]
     mistake: 2초 이상 유지
-    unverified: true
   # 대규모 곤충떼(Mass Insect Swarm)를 4틱 이상 맞음 → 조 째즈·야수 야생 귀책
   - key: council_insect_swarm
     label: 대규모 곤충떼
@@ -592,7 +646,6 @@ mechanics:
     min_ticks: 4
     blame_names: [조 째즈, 야수 야생]
     mistake: 4틱 이상 방치
-    unverified: true
   # 달빛섬광(Moonfire)을 2틱 이상 맞음 → 섬세한 터치·밀키 츄·도도 미 귀책
   - key: council_moonfire
     label: 달빛섬광
@@ -603,8 +656,8 @@ mechanics:
     min_ticks: 2
     blame_names: [섬세한 터치, 밀키 츄, 도도 미]
     mistake: 2틱 이상 방치
-    unverified: true
-  # 적에게 걸린 회복(Rejuvenation)이 3틱 이상 들어간 뒤에야 지워짐 → 섬세한 터치·밀키 츄·마대전자·조 째즈·고양 주술사 귀책
+  # 넴드에게 걸린 회복(Rejuvenation)이 3틱 이상 들어간 뒤에야 지워짐 → 섬세한 터치·밀키 츄·마대전자·조 째즈·고양 주술사 귀책
+  # only_bosses: 쫄(Treant)에게 걸린 것은 세지 않습니다 — 12/19 기록에서 쫄에게는 100번 걸렸고 해제 기록은 1번뿐입니다
   - key: council_rejuvenation
     label: 회복
     encounter_id: 3347
@@ -614,8 +667,8 @@ mechanics:
     min_ticks: 3
     blame_names: [섬세한 터치, 밀키 츄, 마대전자, 조 째즈]
     blame_specs: [Enhancement]
+    only_bosses: true
     mistake: 3틱 이상 방치
-    unverified: true
   # 야생왕 — 악성 종양(Malignancy)을 2틱 이상 맞음 → 조 째즈·야수 야생 귀책
   - key: wildking_malignancy
     label: 악성 종양
@@ -626,19 +679,3 @@ mechanics:
     min_ticks: 2
     blame_names: [조 째즈, 야수 야생]
     mistake: 2틱 이상 방치
-    unverified: true
-
-  # ── 자료 수집(2026-12-24, 3차): 나머지 항목의 기준을 실제 기록으로 정하기 위한 임시 항목 ──
-  #    네임드마다 전투 4개만 받습니다(처치한 전투 먼저). 기준이 확정되면 지웁니다.
-  - key: scout_minderel
-    label: (자료 수집) 장로 민데렐 — 쫄 딜 대상, 알라로 치유
-    encounter_id: 3342
-    type: scout
-  - key: scout_council
-    label: (자료 수집) 가시의 의회 — 맹공격, 대규모 곤충떼, 달빛섬광, 회복
-    encounter_id: 3347
-    type: scout
-  - key: scout_wildking
-    label: (자료 수집) 야생왕 — 야생 정령, 악성 종양, 비단무덤
-    encounter_id: 3349
-    type: scout
