@@ -204,7 +204,9 @@ def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: d
     deb_ids = sorted({i for m in mech for i in m["debuff_ids"]})
     dmg_ids = sorted({i for m in mech for i in m["damage_ids"]})
     eb_ids = sorted({i for m in mech for i in m["enemy_buff_ids"] + m["shield_buff_ids"]})
-    mc_ids = sorted({i for m in mech if m["type"] in ("cooldown_use", "cast_missing") for i in m["spell_ids"]})
+    mc_ids = sorted({i for m in mech if m["type"] in ("cooldown_use", "cast_missing", "cast_count")
+                     for i in m["spell_ids"]})
+    eh_ids = sorted({i for m in mech for i in m["tick_heal_ids"]})
     avoid_ids, kick_ids = rule_ids(rules, "avoidable"), rule_ids(rules, "must_interrupt")
     buff_ids, res_ids = rule_ids(rules, "casts", "buff"), rule_ids(rules, "casts", "resource")
     # (항목, 받는 방법, 실패해도 넘어갈지, 실패 시 안내)
@@ -233,6 +235,9 @@ def _rule_events(wcl: WCL, code: str, fight_ids: list[int], end: float, rules: d
         # 적에게 걸리고 풀린 버프(보호막 등): '걸리면 바로 쳐야 하는' 기믹의 시작·끝 시각
         ("mech_ebuffs", lambda: ev_("Buffs", eb_ids, hostility="Enemies") if eb_ids else [],
          "해당 기믹은 '미확인'으로 표시됩니다"),
+        # 적이 받은 치유: 적에게 걸린 지속 치유(회복 등)가 풀리기 전에 몇 번 틱했는지
+        ("mech_eheal", lambda: ev_("Healing", eh_ids, hostility="Enemies") if eh_ids else [],
+         "해당 항목은 '미확인'으로 표시됩니다"),
         # 기믹 판정용 공대원 시전: 쿨기를 언제 썼는지, 꼭 써야 하는 기술(덫·토템)을 썼는지
         ("mech_casts", lambda: ev_("Casts", mc_ids, 'type = "cast"') if mc_ids else [],
          "해당 항목은 '미확인'으로 표시됩니다"),
@@ -410,15 +415,24 @@ def _rankings(wcl: WCL, code: str, kill_ids: list[int]) -> dict:
             "error": (errs[0].get("message") if errs else None)}
 
 
-def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> dict:
+SCOUT_MAX_FIGHTS = 4          # 자료 수집은 네임드마다 이만큼의 전투만(처치한 전투 먼저, 그다음 긴 순서) — 기록이 커서
+
+
+def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int], players: set | None = None) -> dict:
     """기믹 규칙을 만들기 전 살펴볼 자료: 지정한 네임드 전투의 디버프, 받은 피해(평타 제외), 시전 기록,
-    적에게 걸린 버프(보호막 등), 공대원이 준 피해.
-    피해·시전 기록에는 위치가 들어 있어 '누가 어디에 서 있었는지', '언제 누구를 쳤는지'를 확인할 수 있다."""
-    ids = [f["id"] for f in fights if f.get("encounterID") in encounters]
+    적에게 걸린 버프(보호막 등), 공대원이 준 피해, 적의 시전, 적이 받은 치유, 아군 NPC 가 받은 치유.
+    피해·시전 기록에는 위치가 들어 있어 '누가 어디에 서 있었는지', '언제 누구를 쳤는지'를 확인할 수 있다.
+    트라이가 많은 네임드는 기록이 수십 MB 가 되므로 네임드마다 SCOUT_MAX_FIGHTS 개 전투만 받는다."""
+    ids = []
+    for enc in encounters:
+        mine = sorted((f for f in fights if f.get("encounterID") == enc),
+                      key=lambda f: (not f.get("kill"), -(f["endTime"] - f["startTime"])))
+        ids += [f["id"] for f in mine[:SCOUT_MAX_FIGHTS]]
+    ids.sort()
     if not ids:
         return {}
     end = max(f["endTime"] for f in fights if f["id"] in ids)
-    out: dict = {}
+    out: dict = {"fights": ids}
     for key, dtype, flt, res, host in (("debuffs", "Debuffs", None, False, "Friendlies"),
                                        ("damage", "DamageTaken", "ability.id != 1", True, "Friendlies"),
                                        ("casts", "Casts", 'type = "cast"', True, "Friendlies"),
@@ -427,7 +441,11 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
                                        # 공대원이 준 피해(위치 포함): 대상 전환이 늦은 사람, 이동 여부 확인
                                        ("done", "DamageDone", None, True, "Friendlies"),
                                        # 적의 시전: 등장·단계 전환 같은 '언제'를 알아내는 데 쓴다
-                                       ("ecasts", "Casts", None, False, "Enemies")):
+                                       ("ecasts", "Casts", None, False, "Enemies"),
+                                       # 적이 받은 치유: 적에게 걸린 지속 치유가 몇 번 틱했는지
+                                       ("eheal", "Healing", None, False, "Enemies"),
+                                       # 공대원이 한 치유: 아군 NPC 에게 한 것만 남긴다(아래에서 걸러 냄)
+                                       ("nheal", "Healing", None, False, "Friendlies")):
         try:
             out[key] = wcl.events(code, ids, end, dtype, hostility=host, filter_expr=flt, resources=res)
         except WCLPointsError:
@@ -435,7 +453,12 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
         except WCLError as e:
             print(f"::warning::{code} 자료 수집({dtype}) 실패: {e}")
             out[key] = None
+    if out.get("nheal") is not None:                # 공대원끼리의 치유는 버리고, 공대원이 아닌 대상에게 한 치유만 남긴다
+        out["nheal"] = [e for e in out["nheal"] if e.get("targetID") not in (players or set())
+                        and e.get("sourceID") in (players or {e.get("sourceID")})]
+    kept_ids = out.pop("fights")
     out = _slim_events(out)
+    out["fights"] = kept_ids
     try:                                            # 적 이름(누가 누구인지) — 실패해도 진행
         data, _ = wcl.query(Q_ACTORS, {"code": code})
         md = ((data.get("reportData") or {}).get("report") or {}).get("masterData") or {}
@@ -448,7 +471,7 @@ def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int]) -> di
         out["npcs"] = {}
     try:
         data, _ = wcl.query(Q_ABILITIES, {"code": code})
-        seen = {e.get("abilityGameID") for rows in out.values() if isinstance(rows, list) for e in rows}
+        seen = {e.get("abilityGameID") for rows in out.values() if isinstance(rows, list) for e in rows if isinstance(e, dict)}
         out["names"] = {str(a["gameID"]): a.get("name")
                         for a in (data["reportData"]["report"]["masterData"].get("abilities") or [])
                         if a.get("gameID") in seen}
@@ -556,7 +579,7 @@ def _probe(full_events: dict) -> dict:
 
 
 EVENT_GROUPS = ("combatant", "interrupts", "dispels", "casts", "buff_uses", "resources",
-                "mech_debuffs", "mech_damage", "mech_pos", "avoid", "enemy_casts", "mech_ebuffs", "mech_casts")
+                "mech_debuffs", "mech_damage", "mech_pos", "avoid", "enemy_casts", "mech_ebuffs", "mech_casts", "mech_eheal")
 
 
 def stale_groups(cached: dict | None, rules: dict) -> set:
@@ -643,7 +666,9 @@ def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | Non
         raw["rankings"] = _rankings(wcl, code, [f["id"] for f in fights if f.get("kill")])
     scout = scout_encounters(rules)
     if scout:
-        raw["scout"] = _scout(wcl, code, fights, scout) if "scout" in need else cached.get("scout") or {}
+        raw["scout"] = _scout(wcl, code, fights, scout, {a["id"] for a in (base.get("masterData") or {}).get("actors") or []
+                                                         if a.get("type") == "Player"}) \
+            if "scout" in need else cached.get("scout") or {}
     return raw
 
 

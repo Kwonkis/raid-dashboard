@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 import statistics
 from datetime import datetime, timedelta, timezone
 
@@ -478,6 +479,83 @@ def _mech_clears(rule: dict, f: dict, deb_events: list, actors: dict, death_ts: 
     return out
 
 
+def _blamed(rule: dict, actors: dict, roles: dict, death_ts: dict | None, t: float) -> list[int]:
+    """귀책자: rules.yaml 에 적은 이름(blame_names, 띄어쓰기 무시·앞부분만 적어도 됨)·직업(blame_classes)·
+    특성(blame_specs, 그 전투에서의 특성)에 해당하고, 이 전투에 참여했으며, 그 시각에 죽어 있지 않은 사람."""
+    key = lambda n: re.sub(r"\s+", "", str(n or "")).casefold()
+    names = [key(n) for n in rule["blame_names"]]
+    out = []
+    for pid, (_role, spec) in roles.items():
+        a = actors.get(pid)
+        if not a:
+            continue
+        nm = key(a.get("name"))
+        hit = any(nm == n or nm.startswith(n) for n in names) or a.get("subType") in rule["blame_classes"] \
+            or (spec and spec in rule["blame_specs"])
+        if hit and not any(d <= t for d in (death_ts or {}).get(pid, [])):
+            out.append(pid)
+    return out
+
+
+def _mech_ticks(rule: dict, f: dict, deb_events: list, dmg_events: list, actors: dict) -> tuple:
+    """'풀어 줘야 하는 디버프'를 걸린 사람마다 정리한다(type: tick_over). → (걸린 횟수, [넘긴 건])
+    디버프가 걸려 있는 동안 받은 틱 피해가 min_ticks 번 이상이면 한 건. 건마다 {pid(맞은 사람), at(ms, 기준 틱 시각), ticks}."""
+    ts = lambda e: e.get("timestamp") or 0
+    spans, opened = [], {}
+    for e in sorted(deb_events, key=ts):
+        if e.get("abilityGameID") not in rule["debuff_ids"] or e.get("targetID") not in actors:
+            continue
+        pid, typ = e["targetID"], e.get("type")
+        if typ == "applydebuff":
+            opened.setdefault(pid, ts(e))
+        elif typ == "removedebuff" and pid in opened:
+            spans.append((pid, opened.pop(pid), ts(e)))
+    spans += [(pid, a, f["endTime"]) for pid, a in opened.items()]
+    hits = [e for e in dmg_events if e.get("abilityGameID") in rule["damage_ids"] and e.get("type") == "damage"]
+    if any(e.get("tick") for e in hits):                    # 첫 타격(틱 아님)이 따로 있는 기술은 틱만 센다
+        hits = [e for e in hits if e.get("tick")]
+    by: dict[int, list] = {}
+    for e in hits:
+        by.setdefault(e.get("targetID"), []).append(ts(e))
+    out = []
+    for pid, a, b in sorted(spans, key=lambda x: x[1]):
+        tt = sorted(t for t in by.get(pid, []) if a <= t <= b + 300)
+        if len(tt) >= max(rule["min_ticks"], 1):
+            out.append({"pid": pid, "at": tt[max(rule["min_ticks"], 1) - 1], "ticks": len(tt)})
+    return len(spans), out
+
+
+def _mech_holds(rule: dict, f: dict, ebuffs: list, eheal: list) -> tuple:
+    """'적에게 걸리면 바로 지워야 하는 버프'를 걸린 횟수마다 정리한다(type: enemy_buff_hold). → (걸린 횟수, [넘긴 건])
+    hold 초 이상 유지됐거나(hold_seconds), 지워지기 전에 치유 틱이 min_ticks 번 이상 들어갔으면(tick_heal_ids) 한 건.
+    건마다 {at(ms, 기준을 넘긴 시각), sec(유지 시간), ticks}."""
+    ts = lambda e: e.get("timestamp") or 0
+    spans, opened = [], {}
+    for e in sorted(ebuffs, key=ts):
+        if e.get("abilityGameID") not in rule["enemy_buff_ids"]:
+            continue
+        k, typ = (e.get("targetID"), e.get("targetInstance")), e.get("type")
+        if typ == "applybuff":
+            opened.setdefault(k, ts(e))
+        elif typ == "removebuff" and k in opened:
+            spans.append((k, opened.pop(k), ts(e)))
+    spans += [(k, a, f["endTime"]) for k, a in opened.items()]
+    heals: dict = {}
+    for e in eheal or []:
+        if e.get("abilityGameID") in rule["tick_heal_ids"]:
+            heals.setdefault((e.get("targetID"), e.get("targetInstance")), []).append(ts(e))
+    out = []
+    for k, a, b in sorted(spans, key=lambda x: x[1]):
+        sec = (b - a) / 1000.0
+        if rule["tick_heal_ids"]:
+            tt = sorted(t for t in heals.get(k, []) if a <= t <= b + 300)
+            if len(tt) >= max(rule["min_ticks"], 1):
+                out.append({"at": tt[max(rule["min_ticks"], 1) - 1], "sec": round(sec, 1), "ticks": len(tt)})
+        elif rule["hold"] and sec >= rule["hold"]:
+            out.append({"at": a + rule["hold"] * 1000, "sec": round(sec, 1), "ticks": None})
+    return len(spans), out
+
+
 def _mech_swaps(rule: dict, f: dict, ebuffs: list, acts: list, actors: dict, roles: dict,
                 death_ts: dict | None = None) -> list[dict]:
     """'적에게 보호막이 걸리면 바로 그 적을 쳐야 하는 기믹'을 보호막 한 번씩 정리한다(type: swap_target).
@@ -680,6 +758,9 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             kicks[(fid, e.get("sourceID"))] = kicks.get((fid, e.get("sourceID")), 0) + 1
             sp = e.get("extraAbilityGameID")
             kicked_spell[(fid, sp)] = kicked_spell.get((fid, sp), 0) + 1
+        mech_eh: dict = {}
+        for e in ev.get("mech_eheal") or []:
+            mech_eh.setdefault(fight_of(e), []).append(e)
         mech_casts: dict = {}
         for e in ev.get("mech_casts") or []:
             mech_casts.setdefault(fight_of(e), []).append(e)
@@ -766,7 +847,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             for e in dlist:
                 death_ts.setdefault(e.get("id"), []).append(e.get("timestamp") or 0)
             NEW_TYPES = ("move_after", "swap_target", "hit_count", "dispel_count", "add_damage",
-                         "interrupt_count", "death_by", "cooldown_use", "cast_missing", "debuff_clear")
+                         "interrupt_count", "death_by", "cooldown_use", "cast_missing", "debuff_clear",
+                         "cast_count", "tick_over", "enemy_buff_hold")
             for rule in rules["mechanics"]:
                 if not rule["configured"] or rule["encounter_id"] not in (0, enc) or not have_mech \
                         or rule["type"] in NEW_TYPES:
@@ -847,7 +929,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 elif rule["type"] == "hit_count" and have_mech:
                     for e in sorted(mech_dmg.get(fid, []), key=lambda e: e.get("timestamp") or 0):
                         if e.get("abilityGameID") in rule["damage_ids"] and e.get("type") == "damage" \
-                                and e.get("targetID") in actors and (e.get("amount") or 0) + (e.get("absorbed") or 0) > 0:
+                                and e.get("targetID") in actors and (e.get("amount") or 0) + (e.get("absorbed") or 0) > 0 \
+                                and (roles.get(e["targetID"]) or ("dps",))[0] in rule["roles"]:
                             play(rule, "hit", e["targetID"], round(((e.get("timestamp") or 0) - f["startTime"]) / 1000.0, 1),
                                  "hit")
                 elif rule["type"] == "add_damage" and have_tg and mech_tg.get(fid):
@@ -903,10 +986,35 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                             play(rule, "nocast", pid, None, "missing" if miss else "ok", n=used.get(pid, 0))
                             if miss:
                                 mech_blame.setdefault(pid, []).append(f"{rule['label']} {rule['mistake']}")
+                elif rule["type"] in ("tick_over", "enemy_buff_hold"):
+                    if rule["type"] == "tick_over":
+                        if not have_mech:
+                            continue
+                        n_app, over = _mech_ticks(rule, f, mech_deb.get(fid, []), mech_dmg.get(fid, []), actors)
+                    else:
+                        if not ok("mech_ebuffs") or (rule["tick_heal_ids"] and not ok("mech_eheal")):
+                            continue
+                        n_app, over = _mech_holds(rule, f, mech_ebf.get(fid, []), mech_eh.get(fid, []))
+                    play(rule, "blame", None, 0, "info", n=n_app, over=len(over))
+                    for inc in over:
+                        t_s = round((inc["at"] - f["startTime"]) / 1000.0, 1)
+                        victim = actors[inc["pid"]]["name"] if inc.get("pid") in actors else None
+                        for pid in _blamed(rule, actors, roles, death_ts, inc["at"]):
+                            play(rule, "blame", pid, t_s, "late", victim=victim, ticks=inc.get("ticks"), sec=inc.get("sec"))
+                            if not rule["unverified"]:
+                                mech_blame.setdefault(pid, []).append(f"{rule['label']} {rule['mistake']}")
+                elif rule["type"] == "cast_count" and ok("mech_casts"):
+                    cnt_c: dict[int, int] = {}                # 지정한 기술을 쓴 횟수
+                    for e in mech_casts.get(fid, []):
+                        if e.get("abilityGameID") in rule["spell_ids"] and e.get("sourceID") in actors:
+                            cnt_c[e["sourceID"]] = cnt_c.get(e["sourceID"], 0) + 1
+                    for pid, n in cnt_c.items():
+                        play(rule, "count", pid, 0, "count", n=n, total=n, excluded=0)
                 elif rule["type"] == "interrupt_count" and ok("interrupts"):
                     cnt_k: dict[int, int] = {}                # 지정한 주문을 끊은 횟수(끊은 사람 기준)
                     for e in ev_kicks.get(fid, []):
-                        if e.get("extraAbilityGameID") in rule["spell_ids"] and e.get("sourceID") in actors:
+                        if (not rule["spell_ids"] or e.get("extraAbilityGameID") in rule["spell_ids"]) \
+                                and e.get("sourceID") in actors:
                             cnt_k[e["sourceID"]] = cnt_k.get(e["sourceID"], 0) + 1
                     for pid, n in cnt_k.items():
                         play(rule, "count", pid, 0, "count", n=n, total=n, excluded=0)
@@ -1111,8 +1219,27 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                           f"시전(시전 시작 포함)도 없으면 '{r['mistake']}'으로 봅니다. 미리 걸어 둔 도트의 틱은 공격으로 치지 "
                           f"않습니다. 보호막이 {r['window']:g}초 전에 깨진 회차와 그 전에 사망한 사람은 판정하지 않습니다."})
         elif r["type"] == "hit_count":
-            r_out.update({"mistake": r["mistake"], "desc_bad": "실수 여부는 가리지 않고 맞은 횟수만 셉니다."})
+            skip = [ROLE_KO[x] for x in ("tank", "healer", "dps") if x not in r["roles"]]
+            r_out.update({"mistake": r["mistake"], "desc_bad": "실수 여부는 가리지 않고 맞은 횟수만 셉니다."
+                          + (f" {'·'.join(skip)}는 세지 않습니다." if skip else "")})
+        elif r["type"] in ("tick_over", "enemy_buff_hold"):
+            who_b = r["blame_names"] + r["blame_classes"] + r["blame_specs"]
+            if r["type"] == "tick_over":
+                cond = f"공대원에게 걸린 뒤 풀리기 전에 틱 피해가 {r['min_ticks']}번 이상 들어가면 한 건으로 봅니다."
+            elif r["tick_heal_ids"]:
+                cond = f"적에게 걸린 뒤 지워지기 전에 치유 틱이 {r['min_ticks']}번 이상 들어가면 한 건으로 봅니다."
+            else:
+                cond = f"적에게 걸린 뒤 {r['hold']:g}초 이상 유지되면 한 건으로 봅니다."
+            r_out.update({"mistake": r["mistake"], "unverified": r["unverified"], "desc_bad":
+                          cond + f" 귀책({', '.join(who_b)}) 가운데 그 전투에 참여했고 그 시각에 살아 있던 사람 모두에게 한 건씩 올립니다."
+                          + (" ※ 아직 실제 기록으로 검증하지 않은 항목이라 인원별 '기믹 실수' 합계에는 넣지 않습니다." if r["unverified"] else "")})
+        elif r["type"] == "cast_count":
+            r_out.update({"praise": r["praise"], "unit": "시전", "desc_good":
+                          "이 네임드 전투에서 이 기술을 쓴 횟수입니다(전멸한 트라이 포함)."})
         elif r["type"] == "add_damage":
+            r_out.update({"bottom": r["bottom"], "bottom_roles": r["bottom_roles"], "mistake": r["mistake"], "desc_bad":
+                          f"{'·'.join(ROLE_KO[x] for x in r['bottom_roles'] if x in ROLE_KO)}끼리 비교한 쫄 딜의 아래쪽 순위입니다. "
+                          "참여한 트라이 수가 다르면 불리하지 않도록 트라이당 평균으로 순위를 매깁니다." if r["bottom"] else ""})
             r_out.update({"praise": r["praise"], "desc_good":
                           "넴드가 아닌 적(쫄)에게 준 피해의 합계입니다. 소환수의 피해는 주인에게 합치고, 보호막에 흡수된 피해도 "
                           "포함합니다. 전멸한 트라이도 합산합니다."})
@@ -1137,7 +1264,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                           f"트라이입니다. {th['min_fight_seconds']}초 미만으로 끝난 트라이는 세지 않습니다."})
         elif r["type"] == "interrupt_count":
             r_out.update({"praise": r["praise"], "unit": "차단", "desc_good":
-                          "이 네임드 전투에서 지정한 적 주문을 끊은 횟수입니다(끊은 사람 기준, 전멸한 트라이 포함)."})
+                          ("이 네임드 전투에서 지정한 적 주문을 끊은 횟수입니다" if r["spell_ids"] else
+                           "이 네임드 전투에서 적의 시전을 끊은 횟수 전체입니다") + "(끊은 사람 기준, 전멸한 트라이 포함)."})
         elif r["type"] == "death_by":
             r_out.update({"mistake": r["mistake"], "desc_bad":
                           "이 기술이 마지막 타격이 되어 죽은 경우입니다. 전멸한 트라이는 집계 대상 사망(앞쪽 사망)만 봅니다."})
@@ -1175,7 +1303,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     kept = []
     for p in plays_out:
         rule, who = rule_by_key.get(p["key"]), players.get(p.get("name"))
-        if rule and who and rule["type"] in ("move_after", "swap_target") and who["role"] not in rule["roles"]:
+        if rule and who and rule["type"] in ("move_after", "swap_target", "hit_count") and who["role"] not in rule["roles"]:
             if p["verdict"] in ("still", "late"):
                 dropped.setdefault((p["report"], p["fight"], p["name"]), set()).add(f"{rule['label']} {rule['mistake']}")
             continue

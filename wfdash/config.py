@@ -131,6 +131,16 @@ def normalize_rules(raw: dict | None) -> dict:
                 "clear": float(r.get("clear_seconds") or 0),             # type: debuff_clear — 이 시간 안에 디버프를 없앰
                 # 잘한 점 탭: 몇 위까지 보여 줄지 / 쫄 딜(type: add_damage)에서 넴드로 볼 대상
                 "top": int(r.get("top") or 3),
+                # 실수 탭의 '낮은 순위'(type: add_damage): 아래에서 몇 위까지, 어떤 역할끼리 비교할지
+                # 귀책 판정(type: tick_over, enemy_buff_hold): 몇 틱/몇 초를 넘기면 실수인지, 누구 책임인지
+                "min_ticks": int(r.get("min_ticks") or 0), "hold": float(r.get("hold_seconds") or 0),
+                "tick_heal_ids": [int(x) for x in (r.get("tick_heal_ids") or [])],
+                "blame_names": [str(n).strip() for n in (r.get("blame_names") or []) if str(n).strip()],
+                "blame_classes": [str(c) for c in (r.get("blame_classes") or [])],
+                "blame_specs": [str(c) for c in (r.get("blame_specs") or [])],
+                "unverified": bool(r.get("unverified", False)),         # 실제 기록으로 검증하기 전(인원별 합계에 넣지 않음)
+                "bottom": int(r.get("bottom") or 0),
+                "bottom_roles": [str(x).lower() for x in (r.get("bottom_roles") or ["dps"])],
                 "boss_names": [str(n).strip() for n in (r.get("boss_names") or []) if str(n).strip()],
                 "boss_ids": [int(x) for x in (r.get("boss_ids") or [])],
                 "boss_count": int(r.get("boss_count") or 1),
@@ -148,7 +158,7 @@ def normalize_rules(raw: dict | None) -> dict:
                 "category": r.get("category") or "",
                 "required": bool(r.get("required", group == "consumables")),
                 "configured": bool(ids) or bool(names) or source == "temp_enchant" or bool(enemy_buff_ids)
-                              or mtype in ("dispel_count", "add_damage"),
+                              or mtype in ("dispel_count", "add_damage", "interrupt_count"),
                 "names": names,
                 "groups": groups,
                 "match": "all" if str(r.get("match") or "any").lower() == "all" else "any",
@@ -221,8 +231,11 @@ def group_sigs(rules: dict) -> dict:
             # 적에게 걸린 버프(오색 아이기스 등)와, 기믹 전후의 위치·공격 기록
             "mech_ebuffs": ids({i for r in mech for i in r["enemy_buff_ids"] + r["shield_buff_ids"]}),
             "mech_track": track_sig(rules),
+            # 적이 받은 치유(적에게 걸린 지속 치유가 몇 번 틱했는지)
+            "mech_eheal": ids({i for r in mech for i in r["tick_heal_ids"]}),
             # 기믹 판정에 쓰는 공대원 시전(쿨기 사용 시점, 꼭 써야 하는 기술)
-            "mech_casts": ids({i for r in mech if r["type"] in ("cooldown_use", "cast_missing") for i in r["spell_ids"]}),
+            "mech_casts": ids({i for r in mech if r["type"] in ("cooldown_use", "cast_missing", "cast_count")
+                               for i in r["spell_ids"]}),
             "scout": ids(scout_encounters(rules))}
 
 

@@ -13,13 +13,20 @@
   --good:#0aac23; --warn:#fbb315; --crit:#dc3c3d; --chip:#f1f1f1;
 }
 @media (prefers-color-scheme: dark){
-  :root{
+  :root:not([data-theme="light"]){
     color-scheme: dark;
     --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
     --grid:#303030; --axis:#474747; --border:rgba(255,255,255,.10);
     --series:#338ced; --muted:#4a4d52; --wash:rgba(51,140,237,.14);
     --good:#0aac23; --warn:#fbb315; --crit:#eb6263; --chip:#262626;
   }
+}
+:root[data-theme="dark"]{            /* 오른쪽 위 버튼으로 직접 고른 경우 */
+  color-scheme: dark;
+  --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
+  --grid:#303030; --axis:#474747; --border:rgba(255,255,255,.10);
+  --series:#338ced; --muted:#4a4d52; --wash:rgba(51,140,237,.14);
+  --good:#0aac23; --warn:#fbb315; --crit:#eb6263; --chip:#262626;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}
@@ -28,6 +35,8 @@ a{color:inherit}
 header.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin-bottom:12px}
 header.top h1{font-size:22px;margin:0;font-weight:650}
 header.top .sub{color:var(--ink2);font-size:13px}
+header.top .theme{margin-left:auto;align-self:center}
+header.top .theme button{padding:4px 10px;font-size:13px}
 .demo{background:var(--chip);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px}
 nav.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--grid);margin-bottom:12px}
 nav.tabs button{appearance:none;border:0;background:none;color:var(--ink2);font:inherit;padding:8px 12px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
@@ -94,7 +103,8 @@ footer{color:var(--ink2);font-size:12px;margin-top:20px}
 </head>
 <body>
 <div class="wrap">
-  <header class="top"><h1 id="title"></h1><span class="sub" id="subtitle"></span></header>
+  <header class="top"><h1 id="title"></h1><span class="sub" id="subtitle"></span>
+    <div class="seg theme" id="theme" role="group" aria-label="화면 모드"></div></header>
   <div class="demo" id="demo" hidden>⚠ 데모 화면입니다. 아래 이름과 수치는 화면 구성을 보여 주기 위해 지어낸 가짜 데이터입니다.</div>
   <nav class="tabs" id="tabs" role="tablist"></nav>
   <div class="filters" id="filters"></div>
@@ -131,7 +141,20 @@ const mmss = t => { if (t == null) return "–"; const v = Math.round(t); return
 const avg = xs => { xs = xs.filter(x => x != null); return xs.length ? xs.reduce((a,b)=>a+b,0)/xs.length : null; };
 const sum = xs => xs.reduce((a,b)=>a+(b||0),0);
 const ROLE = {tank:"탱커", healer:"힐러", dps:"딜러"};
-const dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+// 화면 모드: 오른쪽 위 버튼으로 고르면 그 값을 쓰고(이 브라우저에 기억), 고르지 않았으면 기기 설정을 따른다
+const ROOT = document.documentElement;
+const dark = () => ROOT.dataset.theme ? ROOT.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+try { const saved = localStorage.getItem("wfdash-theme"); if (saved === "dark" || saved === "light") ROOT.dataset.theme = saved; } catch (e) {}
+function setTheme(mode){
+  ROOT.dataset.theme = mode;
+  try { localStorage.setItem("wfdash-theme", mode); } catch (e) {}
+  themeButtons(); render();
+}
+function themeButtons(){
+  const now = dark() ? "dark" : "light";
+  document.getElementById("theme").replaceChildren(...[["light","흰색"],["dark","흑색"]].map(([m,t]) =>
+    h("button", {type:"button", "aria-pressed": String(now === m), onclick: () => setTheme(m)}, t)));
+}
 const RAMP_L = ["#cce3fd","#9dc8f7","#6aabf1","#338ced","#2370cd","#1757ac","#0e3d7e"];
 const rampColor = t => { const r = dark() ? [...RAMP_L].reverse() : RAMP_L; return r[Math.max(0, Math.min(r.length-1, Math.floor(t*r.length)))]; };
 const inkOn = hex => { const n = parseInt(hex.slice(1),16), L = (0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255)); return L > 150 ? "#0b0b0b" : "#ffffff"; };
@@ -569,9 +592,9 @@ function zoneSeg(){                               // 존 선택 버튼(공대 �
     h("button", {"aria-pressed": String(z.id === state.zone), onclick: () => { state.zone = z.id; render(); }}, z.name)));
 }
 /* ---------- 개인 단위 기믹 기록(실수 탭의 추가 항목 · 잘한 점 탭) ---------- */
-const IND_TYPES = ["move_after", "swap_target", "hit_count", "dispel_count", "add_damage", "interrupt_count", "death_by", "cooldown_use", "cast_missing", "debuff_clear"];
-const isBadRule = r => (r.type === "move_after" && r.slow > 0) || r.type === "swap_target" || r.type === "hit_count" || r.type === "death_by" || (r.type === "cooldown_use" && r.early > 0) || r.type === "cast_missing";
-const isGoodRule = r => (r.type === "move_after" && r.quick > 0) || r.type === "dispel_count" || r.type === "add_damage" || r.type === "interrupt_count" || (r.type === "cooldown_use" && !!r.after_target) || r.type === "debuff_clear";
+const IND_TYPES = ["move_after", "swap_target", "hit_count", "dispel_count", "add_damage", "interrupt_count", "death_by", "cooldown_use", "cast_missing", "debuff_clear", "cast_count", "tick_over", "enemy_buff_hold"];
+const isBadRule = r => (r.type === "move_after" && r.slow > 0) || r.type === "swap_target" || r.type === "hit_count" || r.type === "death_by" || (r.type === "cooldown_use" && r.early > 0) || r.type === "cast_missing" || (r.type === "add_damage" && r.bottom > 0) || r.type === "tick_over" || r.type === "enemy_buff_hold";
+const isGoodRule = r => (r.type === "move_after" && r.quick > 0) || r.type === "dispel_count" || r.type === "add_damage" || r.type === "interrupt_count" || (r.type === "cooldown_use" && !!r.after_target) || r.type === "debuff_clear" || r.type === "cast_count";
 // 순위 매기기: 값이 큰 순서, 동률은 같은 순위(1, 1, 3 …). top 위까지만 남긴다(동률이면 함께 남김)
 function rankTop(rows, value, top){
   const sorted = [...rows].sort((a,b) => value(b) - value(a) || a.name.localeCompare(b.name));
@@ -650,9 +673,22 @@ function viewMiss(){
     }
     if (rules.length && inc.length && !bad.length) sub.push(h("div", {class:"empty"}, "이 기간에 확인된 실수가 없습니다."));
     // 개인 단위 항목: 걸린 뒤 이동 여부, 보호막 대상 전환, 맞은 횟수
-    const irows = [];
+    const irows = []; let shownOther = false;
     for (const r of ind){
       const mine = plays.filter(m => m.enc === e.id && m.key === r.key);
+      if (r.type === "add_damage"){                 // 쫄 딜 낮은 순위: 지정한 역할끼리, 트라이당 평균으로
+        const ROLE_NOW = Object.fromEntries(DS.players.map(p => [p.name, p.role])), g = {};
+        for (const m of mine){ if (m.verdict !== "adds" || !r.bottom_roles.includes(ROLE_NOW[m.name])) continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0}); x.n += m.n; x.total += m.total; x.fights++; }
+        const all = Object.values(g).map(x => ({...x, avg: x.n / x.fights})).sort((a,b) => a.avg - b.avg || a.name.localeCompare(b.name));
+        all.forEach((x,i) => { x.rank = i && all[i-1].avg === x.avg ? all[i-1].rank : i + 1; });
+        const rowsB = all.filter(x => x.rank <= r.bottom);
+        sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, `${r.label} 낮은 순위 `), all.length ? `비교 대상 ${all.length}명 중 아래에서 ${r.bottom}위까지` : "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음)"));
+        if (r.desc_bad) sub.push(h("p", {class:"note"}, r.desc_bad));
+        if (rowsB.length) sub.push(dataTable([{label:"아래에서",cls:"num"},{label:"캐릭터"},{label:"트라이당 쫄 딜",cls:"num"},{label:"쫄 딜 합계",cls:"num"},{label:"전체 딜 중 비중",cls:"num"},{label:"참여 트라이",cls:"num"}],
+          rowsB.map(x => ({cells:[fmt(x.rank), whoCell(x.name), fmt(Math.round(x.avg)), fmt(x.n), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)]}))));
+        shownOther = shownOther || rowsB.length > 0;
+        continue;
+      }
       let line;
       if (r.type === "move_after") line = moveSummary(r, mine);
       else if (r.type === "swap_target"){
@@ -667,9 +703,12 @@ function viewMiss(){
       } else if (r.type === "cast_missing"){
         const miss = mine.filter(m => m.verdict === "missing").length;
         line = mine.length ? `해당 직업 판정 ${mine.length}건 중 시전 없음 ${miss}건` : "이 기간에 기록이 없습니다(아직 수집 전이거나 해당 직업이 없음)";
+      } else if (r.type === "tick_over" || r.type === "enemy_buff_hold"){
+        const info = mine.filter(m => m.verdict === "info");
+        line = info.length ? `걸림 ${fmt(sum(info.map(m => m.n)))}회 중 기준을 넘긴 ${fmt(sum(info.map(m => m.over)))}건` : "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음)";
       } else if (r.type === "death_by") line = mine.length ? `사망 ${mine.length}회 · ${new Set(mine.map(m => m.name)).size}명` : "이 기간에 해당 사망이 없습니다";
       else line = mine.length ? `맞은 횟수 합계 ${mine.length}회 · ${new Set(mine.map(m => m.name)).size}명` : "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음)";
-      sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, r.label + " "), line));
+      sub.push(h("p", {class:"note", style:{marginTop:"10px"}}, h("strong", null, r.label + (r.unverified ? " (검증 전) " : " ")), line));
       if (r.desc_bad) sub.push(h("p", {class:"note"}, r.desc_bad));
       const g = {};
       for (const m of mine){
@@ -678,17 +717,20 @@ function viewMiss(){
         if (r.type === "move_after"){ if (DECIDED.has(m.verdict)) x.chances++; if (m.verdict === "still") x.list.push(m); }
         else if (r.type === "swap_target"){ if (m.verdict === "ok" || m.verdict === "late") x.chances++; if (m.verdict === "late") x.list.push(m); }
         else if (r.type === "cooldown_use"){ if (m.verdict === "early") x.list.push(m); x.chances = null; }
+        else if (r.type === "tick_over" || r.type === "enemy_buff_hold"){ if (m.verdict === "late") x.list.push(m); x.chances = null; }
         else if (r.type === "cast_missing"){ x.chances++; if (m.verdict === "missing") x.list.push(m); }
         else { x.list.push(m); x.chances = null; }
       }
       const detail = r.type === "move_after" ? (m => `${m.sec}초까지 제자리` + (m.others ? ` · 폭발에 ${m.others}명 휘말림` : ""))
         : r.type === "swap_target" ? (m => m.sec == null ? "공격 없음" : `첫 공격 ${m.sec}초`)
-        : r.type === "cooldown_use" ? (m => m.spell) : (() => "");
+        : r.type === "cooldown_use" ? (m => m.spell)
+        : r.type === "tick_over" ? (m => `${m.victim || "?"} ${m.ticks}틱`)
+        : r.type === "enemy_buff_hold" ? (m => m.ticks ? `${m.ticks}틱 · ${m.sec}초 유지` : `${m.sec}초 유지`) : (() => "");
       for (const x of Object.values(g).filter(x => x.list.length).sort((a,b) => tierRank(a.name) - tierRank(b.name) || b.list.length - a.list.length || a.name.localeCompare(b.name)))
-        irows.push({cells:[whoCell(x.name), `${r.label} ${r.mistake}`, fmt(x.list.length), x.chances == null ? "–" : `${x.chances}회 중`, occList(when, x.list, detail)]});
+        irows.push({cells:[whoCell(x.name), `${r.label} ${r.mistake}` + (r.unverified ? " (검증 전)" : ""), fmt(x.list.length), x.chances == null ? "–" : `${x.chances}회 중`, occList(when, x.list, detail)]});
     }
     if (irows.length) sub.push(dataTable([{label:"캐릭터"},{label:"항목"},{label:"횟수",cls:"num"},{label:"판정된 기회",cls:"num"},{label:"발생 (트라이 · 시각 · 내용)",cls:"txt"}], irows));
-    else if (ind.length && plays.some(m => m.enc === e.id && ind.some(r => r.key === m.key))) sub.push(h("div", {class:"empty"}, "이 기간에 확인된 개인 실수가 없습니다."));
+    else if (!shownOther && ind.length && plays.some(m => m.enc === e.id && ind.some(r => r.key === m.key))) sub.push(h("div", {class:"empty"}, "이 기간에 확인된 개인 실수가 없습니다."));
     blocks.push(h("div", null, sub));
   }
   root.append(card(`네임드별 기믹 실수 — ${zone.name} · ${wk === "all" ? "전체 기간" : WL[wk]}`,
@@ -771,7 +813,7 @@ function viewGood(){
         const tn = topNote(r, rows.length, total); if (tn) sub.push(tn);
         continue;
       }
-      if (r.type === "dispel_count" || r.type === "interrupt_count"){
+      if (r.type === "dispel_count" || r.type === "interrupt_count" || r.type === "cast_count"){
         const g = {}, u = r.unit || "해제", isD = r.type === "dispel_count";
         for (const m of mine){ const x = (g[m.name] = g[m.name] || {name:m.name, n:0, excluded:0, fights:0}); x.n += m.n; x.excluded += m.excluded; x.fights++; }
         const all = Object.values(g).filter(x => x.n > 0), {rows, total} = rankTop(all, x => x.n, r.top);
@@ -831,7 +873,8 @@ document.getElementById("demo").hidden = !DS.meta.demo;
 document.getElementById("foot").replaceChildren("자료: Warcraft Logs 공개 로그. 판정 기준과 주문 목록은 운영진이 rules.yaml 과 config.yaml 로 관리합니다. 원본 표(CSV): ",
   ...[["weekly","주차 요약"],["fights","전투"],["player_fights","인원별 전투"],["deaths","사망"]].flatMap(([f,t],i) => [i ? " · " : "", h("a", {href:`data/${f}.csv`}, t)]),
   " · ", h("a", {href:"rules.html"}, "규칙 후보(운영진용)"));
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { themeButtons(); render(); });
+themeButtons();
 render();
 </script>
 </body>
