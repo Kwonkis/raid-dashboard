@@ -685,6 +685,46 @@ mechanics:
     blame_names: [조 째즈, 야수 야생]
     mistake: 2틱 이상 방치
 
+  # ── 2026-12-24 추가(7차): 지하 심굴 ─────────────────────────────────────────────────────────────
+  # 한기포효(Chillhowl) — 맞은 횟수
+  - key: chillhowl_snowlder
+    label: 눈바위 던지기        # Snowlder Toss
+    encounter_id: 3491
+    type: hit_count
+    damage_ids: [1302846]
+    mistake: 맞음
+  - key: chillhowl_stalagmite
+    label: 석순 융기            # Stalagmite Upheaval (피해 기록이 두 가지 ID로 찍힙니다)
+    encounter_id: 3491
+    type: hit_count
+    damage_ids: [1302989, 1305105]
+    mistake: 맞음
+  - key: chillhowl_snowdrift
+    label: 눈더미              # Snowdrift — 지속 피해로만 찍혀서, 밟고 있던 동안의 틱 수가 횟수로 나옵니다
+    encounter_id: 3491
+    type: hit_count
+    damage_ids: [1305338]
+    mistake: 맞음
+  # 칼락스(Khalith the Dreadspinner) — 파멸을 부르는 역병(Ruinous Blight)을 3틱 이상 맞음
+  # → 회복 드루이드·조화 드루이드·주술사 공동 귀책. 실제 기록으로 확인하기 전이라 unverified: true 로 둡니다
+  - key: khalith_blight
+    label: 파멸을 부르는 역병
+    encounter_id: 3489
+    type: tick_over
+    debuff_ids: [1292328]
+    damage_ids: [1292328]
+    min_ticks: 3
+    blame_classes: [Shaman]
+    blame_specs: [Restoration, Balance]     # 회복(드루이드·주술사), 조화 드루이드
+    mistake: 3틱 이상 방치
+    unverified: true
+  # 칼락스 — 해제 횟수(이 전투에서 풀린 것은 모두 파멸을 부르는 역병입니다: 지금까지 289회)
+  - key: khalith_dispels
+    label: 해제
+    encounter_id: 3489
+    type: dispel_count
+    praise: 해제 횟수
+
 # ── 개인별 판정 점수(공대 현황 탭) ─────────────────────────────────────────────────────────
 # 100점 = 택틱 준수(tactics) + 로그 점수(log) + 준비도(ready). 숫자만 바꾸면 다음 갱신부터 반영됩니다.
 #  택틱 준수: 잘한 점 탭과 실수 탭의 항목마다 순위대로 점수를 줍니다.
