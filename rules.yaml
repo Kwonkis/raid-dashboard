@@ -133,6 +133,10 @@ casts:
       - 27869     # 암흑의 룬
       - 16666     # 악마의 룬
       - 17531     # 마나 회복 (마나 물약)
+    # 암흑의 룬·악마의 룬·마나 물약은 마나를 얻은 기록 한 줄이 사용 한 번입니다(한 번에 900~1,500 정도가 들어옵니다).
+    # 사냥꾼과 징벌 성기사·고양 주술사까지 판정 대상에 넣으려면 아래 두 줄을 이렇게 바꿉니다
+    #   classes: [Mage, Warlock, Priest, Druid, Shaman, Paladin, Hunter]
+    #   specs_exclude: [Feral, Guardian, Protection]
     classes: [Mage, Warlock, Priest, Druid, Shaman, Paladin]
     specs_exclude: [Feral, Guardian, Enhancement, Retribution, Protection]
     roles: [healer, dps]
@@ -204,6 +208,12 @@ must_interrupt:
 #      여러 명이 함께 책임지는 항목이라 인원별 '기믹 실수' 합계에는 넣지 않습니다. 넣으려면 personal_total: true
 #      unverified: true → 화면에 '(검증 전)'으로 표시합니다(실제 기록으로 확인하기 전의 항목)
 #  hit_count 에 roles 를 적으면 그 역할만 셉니다(예: roles: [healer, dps] → 탱커 제외)
+#  type: fixate_touch → 쫓아오는 적에게 닿으면 터지는 기믹. damage_ids(폭발)의 출처 개체가 쫓던 사람(debuff_ids 의 주시를
+#      그 개체에게서 받은 사람)에게 폭발 한 번당 한 건을 올립니다. 휘말린 사람은 세지 않습니다
+#  swap_target 에 tick_specs: [Affliction, Shadow] → 그 특성은 보호막이 걸린 뒤 들어간 도트 틱도 공격으로 인정합니다
+#  move_after 에 safe_apart_m: 10 → 제자리였어도 같은 디버프에 걸린 다른 사람 모두와 10m 이상 떨어져 있었으면 실수로 세지 않습니다
+#  add_damage 에 credit_trapped: true → target_names 의 적 안에 갇힌 사람(적의 위치 = 그 사람의 위치)에게 회차마다
+#      갇히지 않은 같은 역할의 평균 딜을 넣습니다
 #      merge_seconds: 2 → 2초 안에 이어서 찍힌 피해 기록은 한 번으로 셉니다(한 번의 시전이 여러 번 찍히는 기술)
 #  interrupt_count 에 spell_ids 를 비워 두면 그 네임드 전투의 차단 전체를 셉니다
 #  add_damage 에 bottom: 3 을 적으면 실수 탭에 '쫄 딜 낮은 순위'(bottom_roles 끼리, 기본 딜러)도 표시합니다
@@ -301,6 +311,7 @@ mechanics:
     shield_buff_ids: [1291148]    # 이 버프가 3초 전에 사라지면(보호막이 깨지면) 그 회차는 판정하지 않는다
     window_seconds: 3
     roles: [dps]
+    tick_specs: [Affliction, Shadow]   # 고통 흑마법사·암흑 사제는 3초 안에 들어간 도트 틱도 공격으로 인정
     mistake: 3초 내 공격 없음
   - key: boulder_toss
     label: 바위 던지기          # Boulder Toss
@@ -445,6 +456,7 @@ mechanics:
     debuff_ids: [1269555, 1286298, 1286299]
     damage_ids: [1269557]     # 끝날 때의 폭발. 제자리였어도 자기 폭발에 다른 사람이 안 맞았으면 실수로 보지 않는다
     slow_seconds: 1.5         # 실수: 걸린 뒤 1.5초가 지나도 제자리
+    safe_apart_m: 10          # 제자리였어도 다른 영혼의 사슬 대상자 모두와 10m 이상 떨어져 있었으면 적절한 위치로 본다
     mistake: 1.5초 내 이동 없음
 
   # 월식의 여사제 — 달의 징표(Lunar Mark): 걸린 사람에게 1초마다 피해(그 위치로 움직임을 본다)
@@ -616,18 +628,21 @@ mechanics:
     praise: 비단무덤 딜
     mistake: 비단무덤 딜 낮음
     target_names: [Silken Tomb]
+    credit_trapped: true      # 무덤에 갇힌 사람에게는 회차마다 갇히지 않은 같은 역할의 평균 딜을 넣습니다
     bottom: 3
     bottom_roles: [dps]
     bottom_exclude_specs: [Feral, Subtlety]   # 낮은 순위 비교에서 야성 드루이드·잠행 도적 제외(잘한 점 순위는 그대로)
-  # 야생 정령의 폭발(Detonate)에 맞은 횟수.
-  # 로그에는 '누구에게 닿아서 터졌는지'가 남지 않습니다(12/19 폭발 13번 중 6번은 폭발과 동시에 주시가 풀린 사람이
-  # 맞은 사람 명단에 없음). 그래서 닿은 사람을 가리지 않고 폭발에 맞은 사람을 셉니다
-  - key: wildking_detonate
-    label: 야생 정령 폭발
+  # 야생 정령에 닿아 폭발(Detonate)을 일으킨 사람. 폭발 피해의 출처는 야생 정령 가운데 한 개체(예: 야생 정령 21)이고,
+  # 그 개체가 쫓던 사람(그 개체에게서 Fixate 를 받은 사람)에게 한 건을 올립니다. 휘말린 사람은 세지 않습니다.
+  # 실제 기록으로 확인하기 전이라 unverified: true 로 둡니다(개체 번호를 함께 받는 것은 이번이 처음입니다)
+  - key: wildking_spirit_touch
+    label: 야생 정령
     encounter_id: 3349
-    type: hit_count
-    damage_ids: [1269508]
-    mistake: 맞음
+    type: fixate_touch
+    damage_ids: [1269508]     # Detonate
+    debuff_ids: [1327369]     # Fixate
+    mistake: 닿아서 폭발
+    unverified: true
 
   # ── 2026-12-24 추가(5차): 귀책 항목. 12/19 실제 기록과 대조해 확인했습니다(6차에서 unverified 해제) ─────────
   #    틱이 들어가는 시점(실측): 곤충떼·악성 종양은 걸리는 순간 1틱, 그 뒤 3초마다 / 달빛섬광·회복은 3초 뒤부터 3초마다
@@ -706,7 +721,7 @@ mechanics:
     damage_ids: [1305338]
     mistake: 맞음
   # 칼락스(Khalith the Dreadspinner) — 파멸을 부르는 역병(Ruinous Blight)을 3틱 이상 맞음
-  # → 회복 드루이드·조화 드루이드·주술사 공동 귀책. 실제 기록으로 확인하기 전이라 unverified: true 로 둡니다
+  # → 회복 드루이드·조화 드루이드·주술사 공동 귀책. 실제 기록으로 확인했습니다(걸리는 순간 직접 피해, 3초 뒤부터 3초마다 틱)
   - key: khalith_blight
     label: 파멸을 부르는 역병
     encounter_id: 3489
@@ -717,13 +732,18 @@ mechanics:
     blame_classes: [Shaman]
     blame_specs: [Restoration, Balance]     # 회복(드루이드·주술사), 조화 드루이드
     mistake: 3틱 이상 방치
-    unverified: true
   # 칼락스 — 해제 횟수(이 전투에서 풀린 것은 모두 파멸을 부르는 역병입니다: 지금까지 289회)
   - key: khalith_dispels
     label: 해제
     encounter_id: 3489
     type: dispel_count
     praise: 해제 횟수
+
+  # ── 자료 수집(2026-12-28): 야생왕 — 개체 번호가 붙은 기록으로 '닿은 사람'·'갇힌 사람' 판정을 대조한 뒤 지웁니다 ──
+  - key: scout_wildking2
+    label: (자료 수집) 야생왕
+    encounter_id: 3349
+    type: scout
 
 # ── 개인별 판정 점수(공대 현황 탭) ─────────────────────────────────────────────────────────
 # 100점 = 택틱 준수(tactics) + 로그 점수(log) + 준비도(ready). 숫자만 바꾸면 다음 갱신부터 반영됩니다.
