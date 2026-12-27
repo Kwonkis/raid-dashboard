@@ -134,11 +134,9 @@ casts:
       - 16666     # 악마의 룬
       - 17531     # 마나 회복 (마나 물약)
     # 암흑의 룬·악마의 룬·마나 물약은 마나를 얻은 기록 한 줄이 사용 한 번입니다(한 번에 900~1,500 정도가 들어옵니다).
-    # 사냥꾼과 징벌 성기사·고양 주술사까지 판정 대상에 넣으려면 아래 두 줄을 이렇게 바꿉니다
-    #   classes: [Mage, Warlock, Priest, Druid, Shaman, Paladin, Hunter]
-    #   specs_exclude: [Feral, Guardian, Protection]
-    classes: [Mage, Warlock, Priest, Druid, Shaman, Paladin]
-    specs_exclude: [Feral, Guardian, Enhancement, Retribution, Protection]
+    # 2026-12-28: 특성과 상관없이 마나를 쓰는 직업 전부를 봅니다(사냥꾼 포함, 징벌·고양·야성도 포함).
+    # 전사·도적은 마나가 없어 빠지고, 탱커로 뛴 전투는 아래 roles 때문에 빠집니다
+    classes: [Mage, Warlock, Priest, Druid, Shaman, Paladin, Hunter]
     roles: [healer, dps]
     compliance: true
   # category: defensive 인 항목은 '생존 수단'으로 묶입니다. 사용 횟수를 따지지 않고,
@@ -456,7 +454,7 @@ mechanics:
     debuff_ids: [1269555, 1286298, 1286299]
     damage_ids: [1269557]     # 끝날 때의 폭발. 제자리였어도 자기 폭발에 다른 사람이 안 맞았으면 실수로 보지 않는다
     slow_seconds: 1.5         # 실수: 걸린 뒤 1.5초가 지나도 제자리
-    safe_apart_m: 10          # 제자리였어도 다른 영혼의 사슬 대상자 모두와 10m 이상 떨어져 있었으면 적절한 위치로 본다
+    safe_apart_m: 7           # 제자리였어도 다른 영혼의 사슬 대상자 모두와 7m 이상 떨어져 있었으면 적절한 위치로 본다
     mistake: 1.5초 내 이동 없음
 
   # 월식의 여사제 — 달의 징표(Lunar Mark): 걸린 사람에게 1초마다 피해(그 위치로 움직임을 본다)
