@@ -679,8 +679,8 @@ function zoneSeg(){                               // 존 선택 버튼(공대 �
     h("button", {"aria-pressed": String(z.id === state.zone), onclick: () => { state.zone = z.id; render(); }}, z.name)));
 }
 /* ---------- 개인 단위 기믹 기록(실수 탭의 추가 항목 · 잘한 점 탭) ---------- */
-const IND_TYPES = ["move_after", "swap_target", "hit_count", "dispel_count", "add_damage", "interrupt_count", "death_by", "cooldown_use", "cast_missing", "debuff_clear", "cast_count", "tick_over", "enemy_buff_hold", "heal_target"];
-const isBadRule = r => (r.type === "move_after" && r.slow > 0) || r.type === "swap_target" || r.type === "hit_count" || r.type === "death_by" || (r.type === "cooldown_use" && r.early > 0) || r.type === "cast_missing" || (r.type === "add_damage" && r.bottom > 0) || r.type === "tick_over" || r.type === "enemy_buff_hold";
+const IND_TYPES = ["move_after", "swap_target", "hit_count", "dispel_count", "add_damage", "interrupt_count", "death_by", "cooldown_use", "cast_missing", "debuff_clear", "cast_count", "tick_over", "enemy_buff_hold", "heal_target", "fixate_touch"];
+const isBadRule = r => (r.type === "move_after" && r.slow > 0) || r.type === "swap_target" || r.type === "hit_count" || r.type === "fixate_touch" || r.type === "death_by" || (r.type === "cooldown_use" && r.early > 0) || r.type === "cast_missing" || (r.type === "add_damage" && r.bottom > 0) || r.type === "tick_over" || r.type === "enemy_buff_hold";
 const isGoodRule = r => (r.type === "move_after" && r.quick > 0) || r.type === "dispel_count" || r.type === "add_damage" || r.type === "interrupt_count" || (r.type === "cooldown_use" && !!r.after_target) || r.type === "debuff_clear" || r.type === "cast_count" || r.type === "heal_target";
 const isMelee = p => !!p && (["Warrior", "Rogue"].includes(p.cls) || ["Enhancement", "Feral", "Retribution"].includes(p.spec));
 // 순위 매기기: 값이 큰 순서, 동률은 같은 순위(1, 1, 3 …). top 위까지만 남긴다(동률이면 함께 남김)
@@ -690,7 +690,7 @@ function rankTop(rows, value, top){
   return {rows: sorted.filter(x => x.rank <= top), total: sorted.length};
 }
 const topNote = (r, shown, total) => total > shown ? h("p", {class:"note"}, `${r.top}위까지만 표시합니다(동률 포함 ${shown}명 / 기록이 있는 ${total}명).`) : null;
-const DECIDED = new Set(["quick", "moved", "still", "still_safe"]);
+const DECIDED = new Set(["quick", "moved", "still", "still_safe", "still_far"]);
 function fightRefs(){                              // 트라이 번호(같은 주차·같은 네임드 안에서 시작 순서)와 로그 링크
   const tryNo = {}, seen = {};
   for (const f of [...DS.fights].sort((a,b) => a.start - b.start)){ const k = f.week + "|" + f.enc; seen[k] = (seen[k]||0) + 1; tryNo[f.report+"#"+f.fight] = seen[k]; }
@@ -717,6 +717,7 @@ function moveSummary(r, mine){                     // 이동 기믹 한 줄 요�
   parts.push(`그 뒤 이동 ${n("moved")}회`);
   if (r.slow > 0) parts.push(`${r.slow}초 넘게 제자리 ${n("still")}회`);
   if (n("still_safe")) parts.push(`제자리였지만 폭발 피해 없음 ${n("still_safe")}회`);
+  if (n("still_far")) parts.push(`제자리였지만 다른 대상자와 ${r.safe_apart}m 이상 떨어진 적절한 위치 ${n("still_far")}회`);
   if (n("short")) parts.push(`${r.slow}초 전에 끝남 ${n("short")}회`);
   parts.push(`위치 기록 부족 ${n("unknown")}회`);
   return `${first ? "피해를 입은 경우" : "걸림"} ${total}회 — ` + parts.join(" · ") + (first && n("clean") ? ` (피해 없이 지나간 ${n("clean")}회는 집계하지 않음)` : "");
@@ -837,7 +838,8 @@ function raidScores(zEnc, wk){
     for (const m of mine){
       if (!m.name || !P[m.name]) continue;
       if ((r.type === "hit_count" && m.verdict === "hit") || (r.type === "move_after" && m.verdict === "still") || (r.type === "swap_target" && m.verdict === "late")
-       || (r.type === "cooldown_use" && m.verdict === "early") || (r.type === "cast_missing" && m.verdict === "missing") || r.type === "death_by") bad[m.name] = (bad[m.name] || 0) + scale(m.name);
+       || (r.type === "cooldown_use" && m.verdict === "early") || (r.type === "cast_missing" && m.verdict === "missing") || r.type === "death_by"
+       || (r.type === "fixate_touch" && m.verdict === "touch" && !r.unverified)) bad[m.name] = (bad[m.name] || 0) + scale(m.name);
     }
     award(bad, label + (r.mistake ? " " + r.mistake : ""), -1);
     // 실수 3) 딜 낮은 순위(실수 탭과 같은 기준): 아래에서 bottom 위까지만
@@ -931,7 +933,7 @@ function viewMiss(){
   const when = fightRefs(), NONE = "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음).", CLEAN = "이 기간에 확인된 실수가 없습니다.";
   const PL = Object.fromEntries(DS.players.map(p => [p.name, p]));
   const START = Object.fromEntries(DS.fights.map(f => [f.report+"#"+f.fight, f.start]));
-  const KIND = {move_after:"이동", swap_target:"대상 전환", cooldown_use:"쿨기", cast_missing:"미시전", death_by:"사망", hit_count:"맞은 횟수"};
+  const KIND = {move_after:"이동", swap_target:"대상 전환", cooldown_use:"쿨기", cast_missing:"미시전", death_by:"사망", hit_count:"맞은 횟수", fixate_touch:"닿음"};
 
   const boxes = [], counts = [], noRule = [], noFight = [];
   for (const e of encs){
@@ -978,13 +980,13 @@ function viewMiss(){
         for (const m of mine){ if (m.verdict !== "adds" || !r.bottom_roles.includes((PL[m.name] || {}).role) || (m.role && !r.bottom_roles.includes(m.role))
             || (r.bottom_exclude_melee && (m.melee == null ? isMelee(PL[m.name]) : m.melee))
             || (r.bottom_exclude_specs || []).includes(m.spec || (PL[m.name] || {}).spec)) continue;
-          const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0}); x.n += m.n; x.total += m.total; x.fights++; }
+          const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0, trapped:0}); x.n += m.n; x.total += m.total; x.fights++; x.trapped += m.trapped || 0; }
         const all = Object.values(g).map(x => ({...x, avg: x.n / x.fights})).sort((a,b) => a.avg - b.avg || a.name.localeCompare(b.name));
         all.forEach((x,i) => { x.rank = i && all[i-1].avg === x.avg ? all[i-1].rank : i + 1; });
-        const rowsB = all.filter(x => x.rank <= r.bottom);
+        const rowsB = all.filter(x => x.rank <= r.bottom), trapCol = r.credit_trapped ? [{label:"갇힌 회차",cls:"num"}] : [];
         cards.push(itemCard({kind:"낮은 순위", cls:"low", title:r.label, desc:r.desc_bad, stat: all.length ? `비교 대상 ${all.length}명 중` : null,
-          body: [rowsB.length ? foldTable([{label:"아래에서",cls:"num"},{label:"캐릭터"},{label:"트라이당",cls:"num"},{label:"합계",cls:"num"},{label:"전체 딜 중",cls:"num"},{label:"참여 트라이",cls:"num"}],
-            rowsB.map(x => ({cells:[fmt(x.rank), whoCell(x.name), h("b", null, fmt(Math.round(x.avg))), fmt(x.n), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)]}))) : iempty(NONE)]}));
+          body: [rowsB.length ? foldTable([{label:"아래에서",cls:"num"},{label:"캐릭터"},{label:"트라이당",cls:"num"},{label:"합계",cls:"num"},{label:"전체 딜 중",cls:"num"},{label:"참여 트라이",cls:"num"}].concat(trapCol),
+            rowsB.map(x => ({cells:[fmt(x.rank), whoCell(x.name), h("b", null, fmt(Math.round(x.avg))), fmt(x.n), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)].concat(r.credit_trapped ? [x.trapped ? fmt(x.trapped) + "회" : "–"] : [])}))) : iempty(NONE)]}));
         continue;
       }
       if (r.type === "tick_over" || r.type === "enemy_buff_hold"){   // 공동 귀책: 귀책자별 트라이당 평균, 발생 목록은 접어 둔다
@@ -1012,7 +1014,7 @@ function viewMiss(){
         continue;
       }
       // 나머지: 걸린 뒤 이동, 보호막 대상 전환, 쿨기, 미시전, 사망, 맞은 횟수
-      let line = null, stat = null, desc = r.desc_bad;
+      let line = null, stat = null, desc = r.desc_bad, noRows = null;
       const people = n => new Set(n.map(m => m.name)).size;
       if (r.type === "move_after"){
         const still = mine.filter(m => m.verdict === "still").length; tally.miss += still;
@@ -1029,6 +1031,12 @@ function viewMiss(){
       } else if (r.type === "cast_missing"){
         const miss = mine.filter(m => m.verdict === "missing").length; tally.miss += miss;
         stat = [h("b", null, fmt(miss)), `건 / 판정 ${fmt(mine.length)}건`];
+      } else if (r.type === "fixate_touch"){      // 닿아서 터뜨린 사람: 폭발 한 번이 한 건
+        const info = mine.filter(m => m.verdict === "info"), touch = mine.filter(m => m.verdict === "touch"), unk = mine.filter(m => m.verdict === "unknown").length;
+        tally.miss += touch.length;
+        if (unk && !touch.length) noRows = "닿은 사람을 가리지 못했습니다. 개체 번호가 붙은 기록을 받으면(다음 수집) 판정됩니다.";
+        line = `폭발 ${fmt(sum(info.map(m => m.n)))}회 — 닿은 사람을 가린 ${touch.length}회` + (unk ? ` · 가리지 못한 ${unk}회(사람을 붙이지 않음)` : "");
+        stat = [h("b", null, fmt(touch.length)), `회 · ${people(touch)}명`];
       } else if (r.type === "death_by"){ tally.miss += mine.length; stat = [h("b", null, fmt(mine.length)), `회 · ${people(mine)}명`]; }
       else { tally.hit += mine.length; stat = [h("b", null, fmt(mine.length)), `회 · ${people(mine)}명`]; }
       const g = {};
@@ -1039,10 +1047,12 @@ function viewMiss(){
         else if (r.type === "swap_target"){ if (m.verdict === "ok" || m.verdict === "late") x.chances++; if (m.verdict === "late") x.list.push(m); }
         else if (r.type === "cooldown_use"){ if (m.verdict === "early") x.list.push(m); x.chances = null; }
         else if (r.type === "cast_missing"){ x.chances++; if (m.verdict === "missing") x.list.push(m); }
+        else if (r.type === "fixate_touch"){ if (m.verdict === "touch") x.list.push(m); x.chances = null; }
         else { x.list.push(m); x.chances = null; }
       }
       const detail = r.type === "move_after" ? (m => `${m.sec}초까지 제자리` + (m.others ? ` · 폭발에 ${m.others}명 휘말림` : ""))
         : r.type === "swap_target" ? (m => m.sec == null ? "공격 없음" : `첫 공격 ${m.sec}초`)
+        : r.type === "fixate_touch" ? (m => m.n ? `${m.n}명 휘말림` : "휘말린 사람 없음")
         : r.type === "cooldown_use" ? (m => m.spell) : (() => "");
       // 표가 4줄에서 접히므로 횟수가 많은 사람이 먼저 보이게 한다(같으면 명단 안 사람 먼저)
       const rows = Object.values(g).filter(x => x.list.length).sort((a,b) => b.list.length - a.list.length || tierRank(a.name) - tierRank(b.name) || a.name.localeCompare(b.name));
@@ -1051,7 +1061,7 @@ function viewMiss(){
       else {
         if (line) body.push(h("div", {class:"sline"}, line));
         body.push(rows.length ? foldTable([{label:"캐릭터"},{label:"횟수",cls:"num"}].concat(hasCh ? [{label:"판정된 기회",cls:"num"}] : [], [{label:"발생 (트라이 · 시각 · 내용)",cls:"txt"}]),
-          rows.map(x => ({cells:[whoCell(x.name), h("b", null, fmt(x.list.length))].concat(hasCh ? [x.chances == null ? "–" : `${x.chances}회 중`] : [], [occList(when, x.list, detail)])}))) : iempty(CLEAN));
+          rows.map(x => ({cells:[whoCell(x.name), h("b", null, fmt(x.list.length))].concat(hasCh ? [x.chances == null ? "–" : `${x.chances}회 중`] : [], [occList(when, x.list, detail)])}))) : iempty(noRows || CLEAN));
       }
       cards.push(itemCard({kind: KIND[r.type] || "실수", cls:"hit", title, desc, body, stat: mine.length ? stat : null}));
     }
@@ -1122,14 +1132,15 @@ function viewGood(){
           rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.list.length)), fmt(x.tries.size), occList(when, x.list, m => `${m.spell} ${m.sec >= 0 ? "+" : ""}${m.sec}초`)]}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total)];
       } else if (r.type === "add_damage"){
         const info = mine.filter(m => m.verdict === "info"), g = {};
-        for (const m of mine){ if (m.verdict !== "adds") continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0}); x.n += m.n; x.total += m.total; x.fights++; }
+        for (const m of mine){ if (m.verdict !== "adds") continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0, trapped:0}); x.n += m.n; x.total += m.total; x.fights++; x.trapped += m.trapped || 0; }
         const {rows, total} = rankTop(Object.values(g).filter(x => x.n > 0), x => x.n, r.top);
         const uniq = k => [...new Set(info.flatMap(m => m[k] || []))].join(", ") || "기록 없음", basis = [...new Set(info.map(m => m.basis))].join(", ");
         title = r.label;
         if (info.length){ stat = (r.named ? "대상이 나온 전투 " : "전투 ") + fmt(info.length) + "회";
           desc = [r.desc_good, r.named ? `대상: ${uniq("adds")}` : `넴드로 본 대상: ${uniq("bosses")} (${basis}) · 쫄로 본 대상: ${uniq("adds")}`]; }
-        body = !info.length ? [iempty(NONE)] : [rows.length ? foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"합계",cls:"num"},{label:"전체 딜 중",cls:"num"},{label:"참여 트라이",cls:"num"}],
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.n)), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)]}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total)];
+        body = !info.length ? [iempty(NONE)] : [rows.length ? foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"합계",cls:"num"},{label:"전체 딜 중",cls:"num"},{label:"참여 트라이",cls:"num"}].concat(r.credit_trapped ? [{label:"갇힌 회차",cls:"num"}] : []),
+          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.n)), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)].concat(r.credit_trapped ? [x.trapped ? fmt(x.trapped) + "회" : "–"] : [])}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total),
+          r.credit_trapped && info.some(m => m.waves) ? h("div", {class:"fnote"}, info.some(m => m.credit) ? `회차 ${sum(info.map(m => (m.waves || []).length))}번 · 갇힌 사람 ${sum(info.map(m => sum((m.waves || []).map(w => w.trapped.length))))}명에게 평균 딜 반영` : "위치 기록을 받지 못해 평균 딜을 넣지 못했습니다(다음 수집에서 다시 받습니다).") : null];
       } else if (r.type === "heal_target"){        // 지정한 아군 NPC 를 치유한 양
         const info = mine.filter(m => m.verdict === "info"), g = {};
         for (const m of mine){ if (m.verdict !== "heal") continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, fights:0}); x.n += m.n; x.fights++; }

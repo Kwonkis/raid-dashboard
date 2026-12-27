@@ -173,6 +173,13 @@ def normalize_rules(raw: dict | None) -> dict:
                 "only_bosses": bool(r.get("only_bosses", False)),      # enemy_buff_hold: 넴드에게 걸린 것만 본다(쫄 제외)
                 # add_damage·heal_target: 로그의 영어 이름으로 대상을 지정한다(예: ["Wild Spirit"])
                 "target_names": [str(n).strip() for n in (r.get("target_names") or []) if str(n).strip()],
+                # swap_target: 이 특성(로그의 영어 이름)은 보호막이 걸린 뒤 들어간 도트 틱도 공격으로 인정한다
+                "tick_specs": [str(c) for c in (r.get("tick_specs") or [])],
+                # move_after: 제자리였더라도 같은 디버프에 걸린 다른 사람과 이만큼(m) 이상 떨어져 있었으면 실수로 보지 않는다
+                "safe_apart": float(r.get("safe_apart_m") or 0),
+                # add_damage + target_names: 그 적 안에 갇혀 딜을 할 수 없던 사람(적의 위치 = 그 사람의 위치)에게
+                # 그 회차에 갇히지 않은 같은 역할의 평균 딜을 넣어 준다
+                "credit_trapped": bool(r.get("credit_trapped", False)),
                 "bottom_exclude_melee": bool(r.get("bottom_exclude_melee", False)),   # 낮은 순위 비교에서 근접 딜러 제외
                 # 낮은 순위 비교에서 뺄 특성(그 전투의 특성, 로그의 영어 이름. 예: [Feral, Subtlety]) — 잘한 점 순위에는 영향 없음
                 "bottom_exclude_specs": [str(c) for c in (r.get("bottom_exclude_specs") or [])],
@@ -241,7 +248,10 @@ def track_plan(rules: dict) -> dict:
             # 아군 NPC 가 받은 치유: 지정한 대상을 누가 얼마나 치유했는지(type: heal_target)
             "heals": sorted({r["encounter_id"] for r in mech if r["type"] == "heal_target"}),
             # 적 이름·분류만 필요한 네임드: '넴드에게 걸린 버프만 본다'(only_bosses)
-            "names": sorted({r["encounter_id"] for r in mech if r["type"] == "enemy_buff_hold" and r["only_bosses"]})}
+            "names": sorted({r["encounter_id"] for r in mech if r["type"] == "enemy_buff_hold" and r["only_bosses"]}),
+            # 적 안에 갇힌 사람을 가려야 하는 네임드(credit_trapped): 그 적이 맞은 기록과 공대원 위치를 따로 받는다
+            "traps": sorted({r["encounter_id"] for r in mech if r["type"] == "add_damage" and r["credit_trapped"]
+                             and r["target_names"]})}
 
 
 def track_sig(rules: dict) -> str:
@@ -251,8 +261,11 @@ def track_sig(rules: dict) -> str:
         return ""
     ids = lambda xs: ",".join(str(i) for i in sorted(xs))
     mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["type"] in ("move_after", "swap_target")]
-    return "v5|m:%s|s:%s|a:%s|h:%s|n:%s|d:%s|e:%s|w:%s" % (   # v2: 대상별 피해(쫄 딜), v4: 적이 맞기 시작한 시각들, v5: NPC 치유
+    # v2: 대상별 피해(쫄 딜), v4: 적이 맞기 시작한 시각들, v5: NPC 치유, v6: 갇힌 사람 가리기(traps)
+    return "v6|m:%s|s:%s|a:%s|h:%s|n:%s|t:%s|d:%s|e:%s|w:%s" % (
         ids(plan["move"]), ids(plan["swap"]), ids(plan["adds"]), ids(plan["heals"]), ids(plan["names"]),
+        ";".join(f"{r['encounter_id']}:{','.join(sorted(r['target_names']))}" for r in rules.get("mechanics", [])
+                 if r["configured"] and r["type"] == "add_damage" and r["credit_trapped"] and r["target_names"]),
         ids({i for r in mech for i in r["debuff_ids"]}),
         ids({i for r in mech for i in r["enemy_buff_ids"]}),
         ",".join(sorted({f"{r['window']:g}" for r in mech if r["type"] == "swap_target"})))
@@ -268,8 +281,9 @@ def group_sigs(rules: dict) -> dict:
             "casts": ids(rule_ids(rules, "casts")),
             "buff_uses": ids(rule_ids(rules, "casts", "buff")),
             "resources": ids(rule_ids(rules, "casts", "resource")),
-            "mech_debuffs": ids({i for r in mech for i in r["debuff_ids"]}),
-            "mech_damage": ids({i for r in mech for i in r["damage_ids"]}),
+            # v2: 적 개체 번호(sourceInstance)를 함께 보관 — 여러 마리인 적 가운데 어느 개체인지 가릴 때 쓴다
+            "mech_debuffs": "v2|" + ids({i for r in mech for i in r["debuff_ids"]}),
+            "mech_damage": "v2|" + ids({i for r in mech for i in r["damage_ids"]}),
             "avoid": ids(rule_ids(rules, "avoidable")),
             "enemy_casts": ids(rule_ids(rules, "must_interrupt")),
             "mech_pos": ids(position_encounters(rules)),
