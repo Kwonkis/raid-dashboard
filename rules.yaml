@@ -207,6 +207,7 @@ must_interrupt:
 #      여러 명이 함께 책임지는 항목이라 인원별 '기믹 실수' 합계에는 넣지 않습니다. 넣으려면 personal_total: true
 #      unverified: true → 화면에 '(검증 전)'으로 표시합니다(실제 기록으로 확인하기 전의 항목)
 #  hit_count 에 roles 를 적으면 그 역할만 셉니다(예: roles: [healer, dps] → 탱커 제외)
+#  hit_count 에 good: true 를 적으면 실수가 아니라 잘한 점 탭에 나옵니다(탱커가 대신 맞아 주는 기술. roles: [tank] 와 함께)
 #  type: fixate_touch → 쫓아오는 적에게 닿으면 터지는 기믹. damage_ids(폭발)의 출처 개체가 쫓던 사람(debuff_ids 의 주시를
 #      그 개체에게서 받은 사람)에게 폭발 한 번당 한 건을 올립니다. 휘말린 사람은 세지 않습니다
 #  swap_target 에 tick_specs: [Affliction, Shadow] → 그 특성은 보호막이 걸린 뒤 들어간 도트 틱도 공격으로 인정합니다
@@ -736,6 +737,60 @@ mechanics:
     encounter_id: 3489
     type: dispel_count
     praise: 해제 횟수
+
+  # ── 2026-12-28 추가(8차): 지하 심굴 — 맞은 횟수로 바로 셀 수 있는 항목 ─────────────────────────
+  # 주문 ID 는 수집된 기록의 '받은 피해' 목록에서 찾았습니다. 다음 수집에서 사람별 횟수가 채워집니다
+  # 아메스렉스(Amethrax)
+  - key: amethrax_unstable
+    label: 불안정한 자수정      # Unstable Amethyst
+    encounter_id: 3484
+    type: hit_count
+    damage_ids: [1306262]
+    mistake: 맞음
+  # 델라나르 송우드(Del'lynar Songwood)
+  - key: dellynar_cascade
+    label: 쏟아지는 비전        # Arcane Cascade (비전 환영)
+    encounter_id: 3487
+    type: hit_count
+    damage_ids: [1295641]
+    mistake: 맞음
+  - key: dellynar_advance
+    label: 거침없는 진격        # Inexorable Advance
+    encounter_id: 3487
+    type: hit_count
+    damage_ids: [1297898]
+    mistake: 맞음
+  # 소냐 다크할로우(Sonya Darkhallow)
+  - key: sonya_raven
+    label: 까마귀의 징표        # Mark of the Raven
+    encounter_id: 3490
+    type: hit_count
+    damage_ids: [1310753]
+    mistake: 맞음
+  - key: sonya_barrage
+    label: 암흑 탄막            # Shadow Barrage
+    encounter_id: 3490
+    type: hit_count
+    damage_ids: [1305053]
+    mistake: 맞음
+  # 소냐 — 암흑 구슬(Shadow Sphere)은 가까운 사람을 때리므로 탱커가 맞아 주면 좋다 → 잘한 점 탭(good: true)
+  - key: sonya_sphere_tank
+    label: 암흑 구슬            # Shadow Sphere
+    encounter_id: 3490
+    type: hit_count
+    damage_ids: [1292604]
+    roles: [tank]
+    good: true
+    praise: 탱커가 맞아 줌
+
+  # ── 자료 수집(2026-12-28): 지하 심굴 5개 네임드 — 아래 항목의 규칙을 만들기 위한 기록. 규칙을 확정하면 지웁니다 ──
+  #  얽힌발톱: 토템 딜 전환 시각·우선순위 / 슬픔의 샘: 산개(10m)·쫄 딜 / 아메스렉스: 정동석 파동 시전당 맞은 횟수
+  #  델라나르: 룬 폭풍우 대상자 이동 / 리부스와 달리샤: 원초적 이끌림 대상 딜·폭발적인 대단원
+  - {key: scout_tangleclaw, label: (자료 수집) 얽힌발톱, encounter_id: 3486, type: scout}
+  - {key: scout_well, label: (자료 수집) 슬픔의 샘, encounter_id: 3483, type: scout}
+  - {key: scout_amethrax, label: (자료 수집) 아메스렉스, encounter_id: 3484, type: scout}
+  - {key: scout_dellynar, label: (자료 수집) 델라나르 송우드, encounter_id: 3487, type: scout}
+  - {key: scout_ravus, label: (자료 수집) 리부스와 달리샤, encounter_id: 3485, type: scout}
 
 # ── 개인별 판정 점수(공대 현황 탭) ─────────────────────────────────────────────────────────
 # 100점 = 택틱 준수(tactics) + 로그 점수(log) + 준비도(ready). 숫자만 바꾸면 다음 갱신부터 반영됩니다.
