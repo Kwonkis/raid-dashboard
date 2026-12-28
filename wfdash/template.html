@@ -854,8 +854,8 @@ function goodValues(r, mine){                       // 잘한 점 항목 하나�
 // 선택한 공격대·주차의 개인별 점수. 배점과 단가는 rules.yaml 의 scoring(DS.meta.scoring)
 //  택틱: 항목마다 순위대로 점수를 준다 — 잘한 점 1위 +item_top, 한 순위 내려갈 때마다 item_step 씩 줄어 0 까지.
 //        실수는 가장 많이 한 사람이 −item_top, 같은 식으로 0 까지. 모두 더한 값으로 줄을 세워 1위 tactics 점, 한 순위마다 rank_step 씩 낮춘다
-function raidScores(zEnc, wk){
-  const W = Object.assign({tactics:50, log:20, ready:30, item_top:3, item_step:0.15, rank_step:2, mistake_dispeller:0.3, shared:0.1, shared_cap:1.5, min_tries_pct:50, warn_below:50, warn_label:"보완 필요", alert_below:20, alert_label:"기준 미달"}, DS.meta.scoring || {});
+function raidScores(zEnc, wk, zid){
+  const W = Object.assign({tactics:50, log:20, ready:30, item_top:3, item_step:0.15, rank_step:2, mistake_dispeller:0.3, shared:0.1, shared_cap:1.5, min_tries_pct:50, warn_below:50, warn_label:"보완 필요", alert_below:20, alert_label:"기준 미달"}, DS.meta.scoring || {}, ((DS.meta.scoring || {}).zones || {})[zid] || {});   // 공격대별 배점이 있으면 그 값
   const inZ = r => r.week === wk && zEnc.has(r.enc);
   const pf = DS.pf.filter(inZ), plays = (DS.plays || []).filter(inZ), mech = (DS.mech || []).filter(inZ);
   const allTries = new Set(pf.map(r => r.report+"#"+r.fight)).size;
@@ -956,7 +956,7 @@ const STAR = {1:["gold","금별"], 2:["silver","은별"], 3:["bronze","동별"]}
 const starIcon = rank => STAR[rank] ? s("svg", {class:"star " + STAR[rank][0], width:18, height:18, viewBox:"0 0 24 24", role:"img", "aria-label":STAR[rank][1]},
   s("path", {d:"M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"})) : null;
 function scoreCard(zone, wk, zEnc){
-  const sc = raidScores(zEnc, wk);
+  const sc = raidScores(zEnc, wk, zone.id);
   if (!sc || !sc.rows.length) return null;
   const {rows, W, allTries, hasRule, runs} = sc, tot = W.tactics + W.log + W.ready, cons = DS.rules.consumables;
   const title = `개인별 판정 점수 — ${zone.name} · ${WL[wk] || ""}`;

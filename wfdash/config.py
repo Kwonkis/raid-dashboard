@@ -104,6 +104,18 @@ def load_scoring(path: Path | None = None) -> dict:
                 out[k] = str(v).strip()[:12]
         elif k in out and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
             out[k] = float(v)
+    # 공격대별로 다르게 줄 값(scoring.zones: {존 ID: {tactics: 40, log: 30, ...}}) — 적은 것만 바꾸고 나머지는 위 값을 따른다
+    zones = {}
+    for zid, vals in (((raw or {}).get("scoring") or {}).get("zones") or {}).items():
+        try:
+            zid = int(zid)
+        except (TypeError, ValueError):
+            continue
+        ok = {k: float(v) for k, v in (vals or {}).items()
+              if k in SCORING_DEFAULT and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0}
+        if ok:
+            zones[str(zid)] = ok
+    out["zones"] = zones
     return out
 
 
