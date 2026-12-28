@@ -190,7 +190,8 @@ footer{color:var(--ink2);font-size:12px;margin-top:20px}
 </div>
 <div id="tip" role="status"></div>
 <script>
-const DS = /*__DATA__*/null;
+const DS_ALL = /*__DATA__*/null;
+let DS = DS_ALL;      // 화면에 쓰는 자료. 파티를 고르면 그 파티의 로그만 남긴 사본으로 바뀐다(render 에서 정한다)
 
 /* ---------- 작은 도구들 ---------- */
 const NS = "http://www.w3.org/2000/svg";
@@ -381,10 +382,56 @@ const ZONES = (() => {
   return [...m].filter(([id]) => id !== 0).map(([id, name]) => ({id, name: (DS.meta.zone_labels || {})[id] || ZONE_KO[id] || name || "존 " + id}))
     .sort((a, b) => pos(a.id) - pos(b.id) || a.id - b.id);
 })();
-const state = {tab:"raid", week:LATEST, enc:null, fight:null, player:null, metric:"idx", zone: ZONES.length ? ZONES[0].id : null};
+const state = {tab:"raid", week:LATEST, enc:null, fight:null, player:null, metric:"idx", zone: ZONES.length ? ZONES[0].id : null, party:{}};
+// 파티 나누기: 한 주에 로그가 여러 개인 공격대(10인 공격대를 조를 나눠 도는 경우)는 로그 파일별로 1파티·2파티로 본다.
+// 번호는 그 주에 먼저 시작한 로그 순서. 참여자가 절반 이상 겹치는 로그는 같은 파티(같은 조가 이어서 올린 로그)로 묶는다
+const PARTY = (() => {
+  const out = {};
+  for (const z of ZONES){
+    const encs = new Set(DS_ALL.encounters.filter(e => zoneOf(e) === z.id).map(e => e.id)), by = {};
+    for (const r of DS_ALL.pf) if (encs.has(r.enc)){ const w = (by[r.week] = by[r.week] || {}); (w[r.report] = w[r.report] || {who:new Set(), start:Infinity}).who.add(r.name); }
+    for (const f of DS_ALL.fights) if (encs.has(f.enc) && by[f.week] && by[f.week][f.report]) by[f.week][f.report].start = Math.min(by[f.week][f.report].start, f.start);
+    const of = {}, info = {}; let max = 0;
+    for (const [wk, reps] of Object.entries(by)){
+      const codes = Object.keys(reps).sort((a,b) => reps[a].start - reps[b].start), root = Object.fromEntries(codes.map(c => [c, c]));
+      const find = c => root[c] === c ? c : (root[c] = find(root[c]));
+      for (let i = 0; i < codes.length; i++) for (let j = i + 1; j < codes.length; j++){
+        const a = reps[codes[i]].who, b = reps[codes[j]].who, both = [...a].filter(n => b.has(n)).length;
+        if (both >= Math.min(a.size, b.size) / 2) root[find(codes[j])] = find(codes[i]);
+      }
+      const groups = [];
+      for (const c of codes){ let i = groups.findIndex(g => g.root === find(c)); if (i < 0) i = groups.push({root: find(c), reports: [], start: reps[c].start, who: new Set()}) - 1;
+        groups[i].reports.push(c); for (const n of reps[c].who) groups[i].who.add(n); of[c] = i + 1; }
+      info[wk] = groups; max = Math.max(max, groups.length);
+    }
+    out[z.id] = {of, info, max, encs};
+  }
+  return out;
+})();
+const partySel = zid => PARTY[zid] && PARTY[zid].max > 1 ? (state.party[zid] ?? 1) : "all";
+const PARTY_VIEW = {};
+function partyView(zid, n){                       // 그 공격대의 기록 가운데 n 파티 로그의 것만 남긴 자료(다른 공격대 기록은 그대로)
+  const key = zid + "|" + n;
+  if (!PARTY_VIEW[key]){
+    const P = PARTY[zid], keep = r => !P.encs.has(r.enc) || P.of[r.report] === n, v = Object.assign({}, DS_ALL);
+    for (const k of ["fights", "pf", "plays", "mech", "deaths", "kicks"]) v[k] = (DS_ALL[k] || []).filter(keep);
+    PARTY_VIEW[key] = v;
+  }
+  return PARTY_VIEW[key];
+}
+const dayKo = ms => { const d = new Date(ms + (DS_ALL.meta.utc_offset_hours ?? 9) * 3600e3); return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${"일월화수목금토"[d.getUTCDay()]}`; };
+function partySeg(wk){                            // 파티 선택 단추. 작은 글씨는 그 주(wk, 없으면 마지막으로 간 주)에 그 파티가 올린 로그의 날짜
+  const P = PARTY[state.zone];
+  if (!P || P.max < 2) return null;
+  const cur = partySel(state.zone), weeks = Object.keys(P.info).sort(), w = wk && wk !== "all" ? wk : weeks[weeks.length - 1];
+  const day = n => { const g = (P.info[w] || [])[n - 1]; return g ? dayKo(g.start) + ` · ${g.who.size}명` : "로그 없음"; };
+  return h("div", {class:"seg", role:"group", "aria-label":"파티 선택", title:"로그 파일 기준: 그 주에 먼저 시작한 로그가 1파티. 참여자가 절반 이상 겹치는 로그는 같은 파티로 묶습니다"},
+    [["all", "전체"], ...Array.from({length: P.max}, (_, i) => [i + 1, `${i + 1}파티`])].map(([v, t]) =>
+      h("button", {"aria-pressed": String(v === cur), onclick: () => { state.party[state.zone] = v; render(); }}, t, v === "all" ? null : h("small", null, day(v)))));
+}
 const pfBy = (pred) => DS.pf.filter(pred);
-function weekStat(name, wk, metric){
-  const rows = pfBy(r => r.name === name && r.week === wk);
+function weekStat(name, wk, metric, encs){
+  const rows = pfBy(r => r.name === name && r.week === wk && (!encs || encs.has(r.enc)));
   if (!rows.length) return null;
   if (metric === "deaths") return rows.filter(r => r.died).length;
   if (metric === "flags") return sum(rows.map(r => r.flags.length));
@@ -421,6 +468,7 @@ function viewRaid(){
     return h("button", {"aria-pressed": String(z.id === zid), onclick: () => { state.zone = z.id; render(); }},
       z.name, es.length ? h("small", null, `처치 ${k}/${totalIn(z.id)}`) : null);
   })));
+  { const ps = partySeg(); if (ps) root.append(ps); }
 
   // 상단 요약 — 선택한 공격대의 전투만. '이번 주'는 이 공격대를 마지막으로 간 주, 비교 대상은 그 전에 간 주
   const zWeeks = WEEKS.filter(w => zFights.some(f => f.week === w.key));
@@ -510,15 +558,17 @@ const METRIC_NOTE = {
   parse:"와우로그 파스(%)의 처치 전투 평균", active:"전투 시간 중 실제로 기술을 쓴 시간 비율. 처치 전투 평균",
   deaths:"해당 주 전체 트라이의 사망 수(전멸 트라이는 처음 " + DS.meta.thresholds.wipe_death_cutoff + "명만 집계)", flags:"도핑 누락·저활동·피할 수 있는 피해·이른 사망·물약 미사용으로 표시된 횟수"};
 function viewTrend(){
-  const m = state.metric;
-  const all = DS.players.flatMap(p => WEEKS.map(w => weekStat(p.name, w.key, m))).filter(v => v != null);
+  const m = state.metric, seg = zoneSeg();        // 공격대별로 나눠 본다(하이잘 정상 / 지하 심굴 / 오닉시아)
+  const zone = ZONES.find(z => z.id === state.zone), encs = zone ? new Set(DS.encounters.filter(e => zoneOf(e) === zone.id).map(e => e.id)) : null;
+  const all = DS.players.flatMap(p => WEEKS.map(w => weekStat(p.name, w.key, m, encs))).filter(v => v != null);
   const lo = Math.min(...all), hi = Math.max(...all);
   const t = h("table", {class:"heat"});
   t.append(h("thead", null, h("tr", null, h("th", null, "캐릭터"), WEEKS.map(w => h("th", {class:"c"}, w.label)), h("th", {class:"num"}, "지난주 대비"))));
   const tb = h("tbody"); let role = null;
   for (const p of DS.players){
+    const vals = WEEKS.map(w => weekStat(p.name, w.key, m, encs));
+    if (encs && vals.every(v => v == null) && !DS.pf.some(r => r.name === p.name && encs.has(r.enc))) continue;   // 이 공격대에 온 적 없는 사람
     if (grpOf(p) !== role){ role = grpOf(p); tb.append(h("tr", {class:"grp"}, h("td", {colspan: WEEKS.length+2}, role))); }
-    const vals = WEEKS.map(w => weekStat(p.name, w.key, m));
     const tr = h("tr", null, nameCell(p));
     vals.forEach((v,i) => {
       if (v == null){ tr.append(h("td", {class:"cell", style:{color:"var(--ink2)"}}, "–")); return; }
@@ -531,7 +581,7 @@ function viewTrend(){
   }
   t.append(tb);
   const scale = h("div", {class:"scale"}, fmt1(lo), [0.05,0.2,0.35,0.5,0.65,0.8,0.95].map(x => h("i", {style:{background:rampColor(x)}})), fmt1(hi), " · 오른쪽 색일수록 값이 큼" );
-  return h("div", {class:"grid"}, card("인원별 주차 추이 — " + METRICS[m], METRIC_NOTE[m], rosterNote(), all.length ? h("div", {class:"scroll"}, t) : h("div", {class:"empty"}, "이 지표는 아직 값이 없습니다."), all.length ? scale : null));
+  return h("div", {class:"grid"}, seg, card("인원별 주차 추이 — " + (zone ? zone.name + " · " : "") + METRICS[m], METRIC_NOTE[m], rosterNote(), all.length ? h("div", {class:"scroll"}, t) : h("div", {class:"empty"}, "이 지표는 아직 값이 없습니다."), all.length ? scale : null));
 }
 
 /* ---------- 화면: 네임드별 ---------- */
@@ -651,7 +701,9 @@ function viewPlayer(){
 
 /* ---------- 화면: 준비도·실수 ---------- */
 function viewCheck(){
-  const wk = state.week, inW = r => wk === "all" || r.week === wk;
+  const seg = zoneSeg(), pseg = partySeg(state.week);
+  const zone = ZONES.find(z => z.id === state.zone), zEnc = zone ? new Set(DS.encounters.filter(e => zoneOf(e) === zone.id).map(e => e.id)) : null;
+  const wk = state.week, inW = r => (wk === "all" || r.week === wk) && (!zEnc || zEnc.has(r.enc));
   const cons = DS.rules.consumables, casts = DS.rules.casts.filter(c => c.required), th = DS.meta.thresholds;
   const head = [{label:"캐릭터"},{label:"트라이",cls:"num"},{label:"처치",cls:"num"}, ...cons.map(c => ({label:c.label, cls:"c"})), ...casts.map(c => ({label:c.label+" 사용", cls:"c"}))];
   const body = []; let role = null;
@@ -669,7 +721,7 @@ function viewCheck(){
     body.push({cells:[nameCell(p), fmt(rows.length), fmt(rows.filter(r => r.kill).length), ...cons.map(cc), ...casts.map(uc)]});
   }
   const note = `(처치) 항목은 처치한 전투만 판정하며, 충족 횟수 뒤의 숫자는 그 전투들에서 걸려 있던 평균 개수입니다. 전투 ${th.min_fight_seconds}초 이상 트라이만 집계. ✓ 전부 충족 · ! 80% 이상 · ✗ 80% 미만 · – 규칙 미설정`;
-  return h("div", {class:"grid"}, card("준비도 — " + (wk === "all" ? "전체 기간" : WL[wk]), note, rosterNote(), body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
+  return h("div", {class:"grid"}, seg, pseg, card("준비도 — " + (zone ? zone.name + " · " : "") + (wk === "all" ? "전체 기간" : WL[wk]), note, rosterNote(), body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
 }
 
 /* ---------- 화면: 실수 ---------- */
@@ -941,7 +993,7 @@ function viewMiss(){
   const wk = state.week, inW = r => wk === "all" || r.week === wk, th = DS.meta.thresholds;
   const root = h("div", {class:"grid"});
   if (!DS.fights.length){ root.append(h("div", {class:"card empty"}, "아직 수집된 전투가 없습니다.")); return root; }
-  root.append(zoneSeg());
+  root.append(...[zoneSeg(), partySeg(state.week)].filter(Boolean));
   const zid = state.zone, zone = ZONES.find(z => z.id === zid) || {name:"전체"};
   const encs = DS.encounters.filter(e => zoneOf(e) === zid);
   const mrules = (DS.rules.mechanics || []).filter(r => r.configured);
@@ -1116,7 +1168,7 @@ function viewGood(){
   const wk = state.week, inW = r => wk === "all" || r.week === wk;
   const root = h("div", {class:"grid"});
   if (!DS.fights.length){ root.append(h("div", {class:"card empty"}, "아직 수집된 전투가 없습니다.")); return root; }
-  root.append(zoneSeg());
+  root.append(...[zoneSeg(), partySeg(state.week)].filter(Boolean));
   const zid = state.zone, zone = ZONES.find(z => z.id === zid) || {name:"전체"};
   const encs = DS.encounters.filter(e => zoneOf(e) === zid);
   const grules = (DS.rules.mechanics || []).filter(r => r.configured && isGoodRule(r));
@@ -1211,6 +1263,12 @@ function sel(label, value, options, onchange){
 function render(){
   const tabs = document.getElementById("tabs"); tabs.replaceChildren(...TABS.map(([k,t]) => h("button", {role:"tab", "aria-selected": String(state.tab === k), onclick: () => { state.tab = k; render(); }}, t)));
   const f = document.getElementById("filters"); f.replaceChildren();
+  DS = DS_ALL;                                    // 파티를 나눠 보는 탭에서는 고른 파티의 로그만 남긴 자료로 바꾼다
+  if (["raid", "check", "miss", "good"].includes(state.tab)){
+    if (!ZONES.some(z => z.id === state.zone)) state.zone = ZONES.length ? ZONES[0].id : null;
+    const pt = partySel(state.zone);
+    if (pt !== "all") DS = partyView(state.zone, pt);
+  }
   const weekOpts = [...[...WEEKS].reverse().map(w => [w.key, w.label]), ["all","전체 기간"]];
   if (state.tab === "boss" || state.tab === "check" || state.tab === "miss" || state.tab === "good") f.append(sel("주차", state.week, weekOpts, v => { state.week = v; state.fight = null; render(); }));
   if (state.tab === "boss"){
