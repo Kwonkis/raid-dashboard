@@ -832,6 +832,13 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
               f"(초기화까지 {round((rl.get('pointsResetIn') or 0) / 60)}분)")
         reports = list_reports(wcl, cfg)
         print(f"길드 리포트 {len(reports)}개 확인")
+        # 지금 길드 로그 목록에 있는 리포트. 목록에서 빠진 리포트(삭제했거나 길드 밖으로 옮긴 로그)는 집계에서 뺀다(metrics.load_raw).
+        # 저장소에 함께 저장되는 data/state.json 에 적어 둔다(수집 없이 화면만 다시 만들 때도 같은 목록을 쓰도록)
+        if reports:
+            st_file = C.DATA_DIR / "state.json"
+            st = json.loads(st_file.read_text(encoding="utf-8")) if st_file.exists() else {"notified": []}
+            st["guild_codes"] = sorted(r["code"] for r in reports)
+            st_file.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
         for r in reports[::-1]:                     # 최근 리포트부터 (사용량이 모자랄 때 최신 것이 먼저 반영되도록)
             path = C.RAW_DIR / f"{r['code']}.json"
             cached = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None

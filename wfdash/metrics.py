@@ -18,6 +18,19 @@ def load_raw() -> list[dict]:
     if not C.RAW_DIR.exists():
         return []
     raws = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(C.RAW_DIR.glob("*.json"))]
+    # 길드 로그 목록에서 빠진 리포트(삭제했거나 길드 밖으로 옮긴 로그 — 예: 길드에 잠깐 올라왔던 다른 파티의 로그)는 집계하지 않는다.
+    # 목록은 수집할 때마다 data/state.json 의 guild_codes 에 적힌다. 아직 없거나 비어 있으면 받아 둔 리포트를 모두 쓴다
+    lst = C.DATA_DIR / "state.json"
+    try:
+        keep = set(json.loads(lst.read_text(encoding="utf-8")).get("guild_codes") or []) if lst.exists() else set()
+    except (ValueError, OSError, AttributeError):
+        keep = set()
+    if keep:
+        gone = [r["base"].get("code") for r in raws if r["base"].get("code") not in keep and r.get("rules_hash") != "demo"]
+        if gone and not getattr(load_raw, "_told", False):
+            print(f"  길드 로그 목록에 없는 리포트 {len(gone)}개는 집계하지 않습니다: {', '.join(map(str, gone))}")
+            load_raw._told = True
+        raws = [r for r in raws if r["base"].get("code") in keep or r.get("rules_hash") == "demo"]
     return sorted(raws, key=lambda r: r["base"]["startTime"])
 
 
