@@ -207,6 +207,12 @@ must_interrupt:
 #      여러 명이 함께 책임지는 항목이라 인원별 '기믹 실수' 합계에는 넣지 않습니다. 넣으려면 personal_total: true
 #      unverified: true → 화면에 '(검증 전)'으로 표시합니다(실제 기록으로 확인하기 전의 항목)
 #  hit_count 에 roles 를 적으면 그 역할만 셉니다(예: roles: [healer, dps] → 탱커 제외)
+#  type: target_switch → 새 적 묶음이 나오면 window_seconds 안에 그 적으로 전환해야 하는 기믹(늦게까지 넴드를 치면 실수, 빠른 전환 비율은 잘한 점)
+#  type: target_priority → priority_names 에 적은 순서대로 쳐야 하는 기믹(순서를 어긴 타격 수는 실수, 지킨 비율은 잘한 점)
+#  type: ally_target → debuff_ids 가 걸린 아군을 window_seconds 안에 쳐야 하는 기믹(안 치면 실수, 준 피해 순위는 잘한 점)
+#  type: debuff_splash → debuff_ids 가 터질 때 damage_ids 피해를 다른 사람도 맞으면 걸린 사람의 실수(splash_at: remove / apply)
+#  type: hits_per_cast → damage_ids 의 직접 피해를 시전(chain_gap_seconds 안에 이어진 타격)마다 세어 min_hits 회 이상이면 실수
+#  move_after 에 melee_only: true → 근접 딜러만 판정합니다
 #  hit_count 에 skip_first_seconds: 20 → 전투 시작 뒤 20초 안의 타격은 세지 않습니다
 #  add_damage 에 target_match: [whelp] → 적 이름(영문)에 그 낱말이 들어 있으면 대상(정확한 이름은 target_names)
 #  hit_count 에 good: true 를 적으면 실수가 아니라 잘한 점 탭에 나옵니다(탱커가 대신 맞아 주는 기술. roles: [tank] 와 함께)
@@ -822,21 +828,103 @@ mechanics:
     damage_ids: [18435]
     roles: [healer, dps]
     mistake: 맞음
-  # 오닉시아 — 쫄 딜(둥지 수호병·새끼용). 정확한 영문 이름을 아직 확인하지 못해 이름의 일부로 고릅니다
+  # 오닉시아 — 쫄 딜(둥지 수호병·새끼용). 영문 이름은 12/26 기록으로 확인했습니다
   - key: onyxia_adds
     label: 쫄 딜(둥지 수호병·새끼용)
     encounter_id: 251084
     type: add_damage
-    target_match: [lair guard, whelp]
+    target_names: [Onyxian Lair Guard, Onyxian Whelp]
 
-  # ── 자료 수집(2026-12-28): 지하 심굴 5개 네임드 — 아래 항목의 규칙을 만들기 위한 기록. 규칙을 확정하면 지웁니다 ──
-  #  얽힌발톱: 토템 딜 전환 시각·우선순위 / 슬픔의 샘: 산개(10m)·쫄 딜 / 아메스렉스: 정동석 파동 시전당 맞은 횟수
-  #  델라나르: 룬 폭풍우 대상자 이동 / 리부스와 달리샤: 원초적 이끌림 대상 딜·폭발적인 대단원
-  - {key: scout_tangleclaw, label: (자료 수집) 얽힌발톱, encounter_id: 3486, type: scout}
-  - {key: scout_well, label: (자료 수집) 슬픔의 샘, encounter_id: 3483, type: scout}
-  - {key: scout_amethrax, label: (자료 수집) 아메스렉스, encounter_id: 3484, type: scout}
-  - {key: scout_dellynar, label: (자료 수집) 델라나르 송우드, encounter_id: 3487, type: scout}
-  - {key: scout_ravus, label: (자료 수집) 리부스와 달리샤, encounter_id: 3485, type: scout}
+  # ── 2026-12-28 추가(10차): 지하 심굴 — 전투 기록을 따져서 판정하는 항목 ─────────────────────────────
+  # 얽힌발톱(Elder Tangleclaw) — 토템이 나오면 2초 안에 토템으로 전환(고통 흑마법사·암흑 사제 제외)
+  #  묶음이 나오는 시각 = 토템 소환(1298801)·토템 부활(1302496) 시전. '파괴의 물' = Crushing Waters(물의 토템이 부르는 적)
+  - key: tangleclaw_switch
+    label: 토템 딜 전환
+    encounter_id: 3486
+    type: target_switch
+    priority_names: [Crushing Waters, Fire Totem, Water Totem, Wind Totem, Earth Totem]
+    boss_names: [Elder Tangleclaw]
+    wave_cast_ids: [1298801, 1302496]
+    target_match: [Crushing Waters]     # 시전 없이 뒤늦게 나오는 적(처음 맞은 시각부터 살아 있던 것으로 봅니다)
+    window_seconds: 2
+    roles: [dps]
+    specs_exclude: [Affliction, Shadow]
+    mistake: 2초 넘게 넴드 침
+    praise: 2초 내 전환
+  # 얽힌발톱 — 딜 순서: 파괴의 물 → 불 → 물 → 바람 → 대지의 토템. Raging Rumbler(대지의 토템이 부르는 쫄)는 판정에 넣지 않습니다
+  - key: tangleclaw_priority
+    label: 토템 딜 순서
+    encounter_id: 3486
+    type: target_priority
+    priority_names: [Crushing Waters, Fire Totem, Water Totem, Wind Totem, Earth Totem]
+    boss_names: [Elder Tangleclaw]
+    wave_cast_ids: [1298801, 1302496]
+    target_match: [Crushing Waters]
+    roles: [dps]
+    specs_exclude: [Affliction, Shadow]
+    mistake: 순서 어김
+    praise: 순서 지킴
+  # 슬픔의 샘(Well of Sorrow) — 쫄(Corrupted Tear) 딜 순위
+  - key: well_tears
+    label: 쫄 딜(타락한 눈물)
+    encounter_id: 3483
+    type: add_damage
+    target_names: [Corrupted Tear]
+  # 아메스렉스 — 정동석 파동(Geode Pulse): 12초 간격으로 이어지는 타격을 한 번의 시전으로 묶어, 그 안에서 맞은 횟수
+  #  ※ 지금 기록에서는 살아 있는 전원이 모든 타격을 맞습니다(피할 수 있는 기술인지 확인 필요) → unverified
+  - key: amethrax_pulse
+    label: 정동석 파동
+    encounter_id: 3484
+    type: hits_per_cast
+    damage_ids: [1305867]
+    chain_gap_seconds: 15
+    min_hits: 2
+    mistake: 2회 이상 맞음
+    praise: 1회만 맞음
+    unverified: true
+  # 델라나르 송우드 — 룬 폭풍우(Runic Tempest): 걸린 사람(1295651)과 그 주변이 1초 뒤 피해(1295659)를 받습니다
+  - key: dellynar_tempest_splash
+    label: 룬 폭풍우
+    encounter_id: 3487
+    type: debuff_splash
+    debuff_ids: [1295651]
+    damage_ids: [1295659]
+    splash_at: apply
+    window_seconds: 3
+    mistake: 다른 사람도 맞게 함
+    praise: 혼자 맞음
+  - key: dellynar_tempest_move
+    label: 룬 폭풍우
+    encounter_id: 3487
+    type: move_after
+    debuff_ids: [1295651]
+    quick_seconds: 1.5
+    slow_seconds: 1.5
+    melee_only: true          # 근접 딜러만
+    roles: [dps]
+    mistake: 1.5초 내 이동 없음(근딜)
+    praise: 1.5초 내 이동(근딜)
+  # 리부스와 달리샤 — 원초적 이끌림(Primal Attraction)이 걸린 아군을 바로 쳐야 한다
+  - key: ravus_attraction
+    label: 원초적 이끌림
+    encounter_id: 3485
+    type: ally_target
+    debuff_ids: [1292375, 1292376]
+    window_seconds: 3
+    roles: [dps]
+    mistake: 3초 내 대상 딜 없음
+    praise: 대상 딜
+    unverified: true          # 근접 평타까지 포함한 실제 기록으로 확인하기 전
+  # 리부스와 달리샤 — 폭발적인 대단원(Out With a Bang): 디버프(1292397 리부스 / 1292407 달리샤)가 6초 뒤 풀리면서 터진다(1292406)
+  - key: ravus_bang
+    label: 폭발적인 대단원
+    encounter_id: 3485
+    type: debuff_splash
+    debuff_ids: [1292397, 1292407]
+    damage_ids: [1292406]
+    splash_at: remove
+    mistake: 주변 사람도 맞게 함
+    praise: 혼자 맞음
 
 # ── 개인별 판정 점수(공대 현황 탭) ─────────────────────────────────────────────────────────
 # 100점 = 택틱 준수(tactics) + 로그 점수(log) + 준비도(ready). 숫자만 바꾸면 다음 갱신부터 반영됩니다.
@@ -864,4 +952,5 @@ scoring:
   alert_label: 기준 미달
   # 공격대별로 배점을 다르게 줄 때: 존 ID 아래에 바꿀 값만 적습니다(3002 하이잘 정상, 3003 지하 심굴, 3001 오닉시아)
   zones:
-    3003: {tactics: 40, log: 30, ready: 30}     # 지하 심굴(2026-12-28)
+    # 지하 심굴(2026-12-28): 배점 40/30/30, 10인이라 택틱 순위 한 칸을 4점으로(1위 40, 2위 36 … 10위 4)
+    3003: {tactics: 40, log: 30, ready: 30, rank_step: 4}
