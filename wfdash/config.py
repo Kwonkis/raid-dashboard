@@ -147,6 +147,7 @@ def normalize_rules(raw: dict | None) -> dict:
                 "quick": float(r.get("quick_seconds") or 0), "slow": float(r.get("slow_seconds") or 0),
                 "trigger": "first_hit" if str(r.get("trigger") or "").lower() == "first_hit" else "debuff",
                 "praise": str(r.get("praise") or "빠른 이동"),
+                "good": bool(r.get("good", False)),      # hit_count: 맞은 횟수를 실수가 아니라 잘한 점으로 본다(대신 맞아 주는 탱커)
                 "min_move": float(r.get("min_move") or 3),              # 이 거리(m) 이상 벗어나야 '이동'
                 "run_speed": float(r.get("run_speed") or 7.5),          # 달리기 속도(m/초) — 출발 시각 역산용
                 "tolerance": float(r.get("tolerance_seconds", 0.3)),    # 기록 간격(약 1초) 때문에 두는 여유

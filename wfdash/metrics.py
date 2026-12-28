@@ -95,7 +95,8 @@ ENCOUNTER_KO = {
     3337: "정상 수호자 반달라르", 3338: "늙은 암울잠복자", 3339: "잃어버린 시간의 대대", 3340: "실베스트리스 더스크송",
     3341: "월식의 여사제", 3342: "장로 민데렐", 3343: "추적자 스틸윈드", 3344: "부패의 고대정령",
     3345: "심연의 가랄리스", 3346: "카스리스", 3347: "가시의 의회", 3348: "꿈에 속박된 나이서스", 3349: "야생왕",
-    3489: "칼락스", 3486: "장로 엉킨발톱", 3491: "한기포효", 3483: "슬픔의 샘", 3484: "아메트락스",
+    3489: "칼락스", 3486: "얽힌발톱", 3491: "한기포효", 3483: "슬픔의 샘", 3484: "아메스렉스",
+    3487: "델라나르 송우드", 3485: "리부스와 달리샤", 3490: "소냐 다크할로우",
     3488: "움브리노스",       # Umbrinoth — 번역 추정
 }
 
@@ -1505,9 +1506,12 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                              if r["unverified"] else "")})
         elif r["type"] == "hit_count":
             skip = [ROLE_KO[x] for x in ("tank", "healer", "dps") if x not in r["roles"]]
-            r_out.update({"mistake": r["mistake"], "desc_bad": "실수 여부는 가리지 않고 맞은 횟수만 셉니다."
-                          + (f" {r['merge']:g}초 안에 이어서 찍힌 피해 기록은 한 번으로 셉니다." if r["merge"] else "")
-                          + (f" {'·'.join(skip)}는 세지 않습니다." if skip else "")})
+            merged = f" {r['merge']:g}초 안에 이어서 찍힌 피해 기록은 한 번으로 셉니다." if r["merge"] else ""
+            r_out.update({"mistake": r["mistake"], "good": r["good"], **({"praise": r["praise"]} if r["good"] else {}),
+                          "desc_bad": "실수 여부는 가리지 않고 맞은 횟수만 셉니다."
+                          + merged + (f" {'·'.join(skip)}는 세지 않습니다." if skip else ""),
+                          "desc_good": f"{'·'.join(ROLE_KO[x] for x in r['roles'])}로 뛴 전투에서 맞은 횟수가 많은 순서입니다(대신 맞아 준 횟수)."
+                          + merged if r["good"] else ""})
         elif r["type"] in ("tick_over", "enemy_buff_hold"):
             who_b = r["blame_names"] + [BLAME_KO.get(x, x) for x in r["blame_classes"] + r["blame_specs"]]
             tgt_b = "넴드" if r["only_bosses"] else "적"
