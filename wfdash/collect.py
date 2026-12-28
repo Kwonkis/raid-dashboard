@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 
 from . import config as C
-from .config import group_sigs, position_encounters, raw_sigs, rule_ids, rules_hash, scout_encounters, track_plan
+from .config import group_sigs, kit_plan, position_encounters, raw_sigs, rule_ids, rules_hash, scout_encounters, track_plan
 from .wcl import WCL, WCLError, WCLPointsError
 
 Q_GUILD = """
@@ -495,6 +495,62 @@ def _rankings(wcl: WCL, code: str, kill_ids: list[int]) -> dict:
 SCOUT_MAX_FIGHTS = 4          # 자료 수집은 네임드마다 이만큼의 전투만(처치한 전투 먼저, 그다음 긴 순서) — 기록이 커서
 
 
+def _kit(wcl: WCL, code: str, fights: list[dict], rules: dict, players: set) -> dict | None:
+    """전투 전체의 기록이 필요한 기믹용 자료(config.kit_plan).
+    - dmg: 지정한 적(토템·넴드)을 공대원이 친 기록 [{timestamp, fight, p(사람, 소환수는 주인), t(적), i(개체 번호), a(피해), k(틱이면 1)}]
+    - casts: 묶음이 나오는 시각을 알려 주는 적의 시전 [{timestamp, fight, abilityGameID}]
+    - ff: 공대원이 공대원에게 준 피해 [{timestamp, fight, p(친 사람), v(맞은 사람), a, k}]
+    - npcs: {적 id: 이름}
+    조회에 실패하면 None(다음 실행에서 다시 받는다)."""
+    plan = kit_plan(rules)
+    enc_of = {f["id"]: f.get("encounterID") for f in fights}
+    dmg_f = [f["id"] for f in fights if f.get("encounterID") in plan["dmg"]]
+    ff_f = [f["id"] for f in fights if f.get("encounterID") in plan["ff"]]
+    out: dict = {"dmg": [], "casts": [], "ff": [], "npcs": {}}
+    if not dmg_f and not ff_f:
+        return out
+    ts = lambda e: e.get("timestamp") or 0
+    amt = lambda e: int(e.get("amount") or 0) + int(e.get("absorbed") or 0)
+    tick = lambda e: {"k": 1} if e.get("tick") else {}
+    try:
+        data, _ = wcl.query(Q_ACTORS, {"code": code})
+        md = ((data.get("reportData") or {}).get("report") or {}).get("masterData") or {}
+        names = {a["id"]: str(a.get("name") or "") for a in md.get("npcs") or [] if a.get("id") is not None}
+        owner = {a["id"]: a.get("petOwner") for a in md.get("pets") or [] if a.get("petOwner") in players}
+        who = lambda s: s if s in players else owner.get(s)
+        if dmg_f:
+            end = max(f["endTime"] for f in fights if f["id"] in dmg_f)
+            for e in wcl.events(code, dmg_f, end, "DamageDone"):
+                pid, tgt = who(e.get("sourceID")), e.get("targetID")
+                if e.get("type") != "damage" or pid is None or amt(e) <= 0 \
+                        or names.get(tgt, "").casefold() not in plan["dmg"].get(enc_of.get(e.get("fight")), []):
+                    continue
+                out["dmg"].append({"timestamp": ts(e), "fight": e["fight"], "p": pid, "t": tgt,
+                                   "i": e.get("targetInstance") or 0, "a": amt(e), **tick(e)})
+                out["npcs"][str(tgt)] = names[tgt]
+            want_c = sorted({c for f in dmg_f for c in plan["casts"].get(enc_of[f], [])})
+            if want_c:
+                flt = 'type = "cast" and ability.id in (' + ",".join(map(str, want_c)) + ")"
+                out["casts"] = [{"timestamp": ts(e), "fight": e["fight"], "abilityGameID": e.get("abilityGameID")}
+                                for e in wcl.events(code, dmg_f, end, "Casts", hostility="Enemies", filter_expr=flt)
+                                if e.get("type") == "cast" and e.get("abilityGameID") in want_c]
+        if ff_f:
+            end = max(f["endTime"] for f in fights if f["id"] in ff_f)
+            for e in wcl.events(code, ff_f, end, "DamageTaken"):
+                pid, v = who(e.get("sourceID")), e.get("targetID")
+                if e.get("type") != "damage" or pid is None or v not in players or pid == v or amt(e) <= 0:
+                    continue
+                out["ff"].append({"timestamp": ts(e), "fight": e["fight"], "p": pid, "v": v, "a": amt(e), **tick(e)})
+    except WCLPointsError:
+        raise
+    except (WCLError, KeyError, TypeError) as e:
+        print(f"::warning::{code} 기믹 판정용 공격 기록 조회 실패 — 다음 실행에서 다시 받습니다: {e}")
+        return None
+    for k in ("dmg", "casts", "ff"):
+        out[k].sort(key=ts)
+    return out
+
+
 def _scout(wcl: WCL, code: str, fights: list[dict], encounters: list[int], players: set | None = None) -> dict:
     """기믹 규칙을 만들기 전 살펴볼 자료: 지정한 네임드 전투의 디버프, 받은 피해(평타 제외), 시전 기록,
     적에게 걸린 버프(보호막 등), 공대원이 준 피해, 적의 시전, 적이 받은 치유, 아군 NPC 가 받은 치유.
@@ -680,6 +736,8 @@ def stale_groups(cached: dict | None, rules: dict) -> set:
     if not cached.get("npcs") and (ev.get("mech_targets") or ev.get("mech_heals")
                                    or (plan["names"] and ev.get("mech_ebuffs"))):
         out.add("mech_track")
+    if have.get("kit") != want["kit"] or (want["kit"] and cached.get("kit") is None):
+        out.add("kit")
     sc = cached.get("scout")
     if have.get("scout") != want["scout"] or (want["scout"] and (sc is None or any(v is None for v in sc.values()))):
         out.add("scout")
@@ -750,6 +808,9 @@ def fetch_report(wcl: WCL, cfg: dict, rules: dict, code: str, cached: dict | Non
         raw["rankings"] = cached["rankings"]
     else:
         raw["rankings"] = _rankings(wcl, code, [f["id"] for f in fights if f.get("kill")])
+    # 전투 전체의 공격 기록이 필요한 기믹(토템 딜 순서, 아군 대상 딜) — 실패하면 None 으로 두고 다음 실행에서 다시 받는다
+    raw["kit"] = _kit(wcl, code, fights, rules, {a["id"] for a in (base.get("masterData") or {}).get("actors") or []
+                                                 if a.get("type") == "Player"}) if "kit" in need else cached.get("kit")
     scout = scout_encounters(rules)
     if scout:
         raw["scout"] = _scout(wcl, code, fights, scout, {a["id"] for a in (base.get("masterData") or {}).get("actors") or []

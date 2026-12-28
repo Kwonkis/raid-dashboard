@@ -204,6 +204,15 @@ def normalize_rules(raw: dict | None) -> dict:
                 "bottom": int(r.get("bottom") or 0),
                 "bottom_roles": [str(x).lower() for x in (r.get("bottom_roles") or ["dps"])],
                 "boss_names": [str(n).strip() for n in (r.get("boss_names") or []) if str(n).strip()],
+                # 대상 전환·딜 순서(type: target_switch / target_priority): 먼저 쳐야 하는 순서대로 적은 적 이름(로그의 영어 이름),
+                # 새 묶음이 나오는 시각을 알려 주는 적의 시전 ID
+                "priority_names": [str(n).strip() for n in (r.get("priority_names") or []) if str(n).strip()],
+                "wave_cast_ids": [int(x) for x in (r.get("wave_cast_ids") or [])],
+                # 시전당 맞은 횟수(type: hits_per_cast): chain_gap 초 안에 이어진 타격은 한 번의 시전, min_hits 회 이상이면 실수
+                "chain_gap": float(r.get("chain_gap_seconds") or 15), "min_hits": int(r.get("min_hits") or 2),
+                # 디버프가 터질 때 다른 사람을 맞게 함(type: debuff_splash): 터지는 시점 = 풀릴 때(remove) / 걸린 직후(apply)
+                "splash_at": "apply" if str(r.get("splash_at") or "").lower() == "apply" else "remove",
+                "melee_only": bool(r.get("melee_only", False)),          # move_after: 근접 딜러만 판정
                 "boss_ids": [int(x) for x in (r.get("boss_ids") or [])],
                 "boss_count": int(r.get("boss_count") or 1),
                 # 쿨기 사용 시점(type: cooldown_use): 전투 시작 early 초 안에 쓰면 실수,
@@ -221,7 +230,8 @@ def normalize_rules(raw: dict | None) -> dict:
                 "required": bool(r.get("required", group == "consumables")),
                 "configured": bool(ids) or bool(names) or source == "temp_enchant" or bool(enemy_buff_ids)
                               or mtype in ("dispel_count", "add_damage", "interrupt_count")
-                              or (mtype == "heal_target" and bool(r.get("target_names"))),
+                              or (mtype == "heal_target" and bool(r.get("target_names")))
+                              or (mtype in ("target_switch", "target_priority") and bool(r.get("priority_names"))),
                 "names": names,
                 "groups": groups,
                 "match": "all" if str(r.get("match") or "any").lower() == "all" else "any",
@@ -311,7 +321,27 @@ def group_sigs(rules: dict) -> dict:
             # 기믹 판정에 쓰는 공대원 시전(쿨기 사용 시점, 꼭 써야 하는 기술)
             "mech_casts": ids({i for r in mech if r["type"] in ("cooldown_use", "cast_missing", "cast_count")
                                for i in r["spell_ids"]}),
-            "scout": ids(scout_encounters(rules))}
+            "scout": ids(scout_encounters(rules)),
+            "kit": kit_sig(rules)}
+
+
+def kit_plan(rules: dict) -> dict:
+    """전투 전체의 기록이 필요한 기믹: dmg = {네임드: [기록을 남길 적 이름]}(누가 언제 어느 적을 쳤는지),
+    casts = {네임드: [적의 시전 ID]}, ff = [공대원이 공대원에게 준 피해를 남길 네임드]."""
+    mech = [r for r in rules.get("mechanics", []) if r["configured"] and r["encounter_id"]]
+    dmg: dict = {}
+    casts: dict = {}
+    for r in mech:
+        if r["type"] in ("target_switch", "target_priority"):
+            dmg.setdefault(r["encounter_id"], set()).update(n.casefold() for n in r["priority_names"] + r["boss_names"])
+            casts.setdefault(r["encounter_id"], set()).update(r["wave_cast_ids"])
+    return {"dmg": {k: sorted(v) for k, v in sorted(dmg.items())}, "casts": {k: sorted(v) for k, v in sorted(casts.items())},
+            "ff": sorted({r["encounter_id"] for r in mech if r["type"] == "ally_target"})}
+
+
+def kit_sig(rules: dict) -> str:
+    p = kit_plan(rules)
+    return "v1|" + json.dumps(p, sort_keys=True, ensure_ascii=False) if p["dmg"] or p["ff"] else ""
 
 
 def _legacy_hash(rules: dict, with_scout: bool) -> str:
