@@ -862,7 +862,7 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
             _extras(wcl, cfg)
         # 길드 올스타(속도) 순위는 따로 받는다: 순위 파일을 새로 썼거나 아직 받은 적이 없을 때
         rk_now = json.loads(rk.read_text(encoding="utf-8")) if rk.exists() else {}
-        if "guild_speed_at" not in rk_now:
+        if "guild_speed_at" not in rk_now or "speed_best" not in rk_now:
             _guild_allstars(wcl, cfg)
     except WCLPointsError as e:
         short = True
@@ -975,6 +975,55 @@ def _guild_allstars(wcl: WCL, cfg: dict) -> None:
                     break
             except (WCLError, AttributeError, TypeError) as e:
                 ok = ok and "points remaining" not in str(e).lower()
+    # 네임드별 '가장 빠른 처치 시간'(속도 순위 1위) — 길드 올스타 점수는 API 에 없어서 와우로그 공식으로 직접 계산한다:
+    #   네임드 점수 = max(100 × 1위 시간 ÷ 우리 시간, 우리 속도 백분위) + 20 × 1위 시간 ÷ 우리 시간, 공격대 점수 = 네임드 점수의 합
+    top, sample, top_err = {}, None, []
+    for z, (_, enc_ids) in ZONE_ENCOUNTERS.items():
+        if not enc_ids:
+            continue
+        q3 = "{ worldData{ " + " ".join(f"e{e}: encounter(id:{e}){{ fightRankings(metric: speed, page: 1) }}" for e in sorted(enc_ids)) + " } }"
+        try:
+            d3, errs = wcl.query(q3, {}, tolerate=True)
+            for e in sorted(enc_ids):
+                fr = (((d3 or {}).get("worldData") or {}).get(f"e{e}") or {}).get("fightRankings")
+                rows = fr.get("rankings") if isinstance(fr, dict) else None
+                durs = [r.get("duration") for r in rows or [] if isinstance(r, dict) and r.get("duration")]
+                if durs:
+                    top[str(e)] = min(durs)
+                    if sample is None:              # 응답 모양 확인용으로 한 줄만 남긴다
+                        sample = {"keys": sorted(fr.keys()), "first": {k: v for k, v in rows[0].items() if not isinstance(v, (dict, list))}}
+                elif isinstance(fr, dict) and fr.get("error"):
+                    top_err.append(f"{e}: {fr.get('error')}")
+            if errs:
+                top_err.append(str(errs[0].get("message"))[:200])
+        except (WCLError, AttributeError, TypeError) as ex:
+            ok = ok and "points remaining" not in str(ex).lower()
+            top_err.append(str(ex)[:200])
+    cur["speed_top"], cur["speed_top_sample"], cur["speed_top_errors"] = top, sample, sorted(set(top_err))[:5]
+    # 네임드별 우리 길드의 가장 빠른 처치와, 그 처치의 '지금' 속도 백분위(리포트를 받을 때 적어 둔 백분위는 오래돼 맞지 않는다)
+    from .metrics import load_raw
+    fastest: dict = {}
+    for raw in load_raw():
+        for f in raw["base"].get("fights") or []:
+            e = f.get("encounterID")
+            if f.get("kill") and any(e in ids for _, ids in ZONE_ENCOUNTERS.values()):
+                ms = f["endTime"] - f["startTime"]
+                if str(e) not in fastest or ms < fastest[str(e)]["ms"]:
+                    fastest[str(e)] = {"ms": ms, "report": raw["base"]["code"], "fight": f["id"]}
+    by_report: dict = {}
+    for e, b in fastest.items():
+        by_report.setdefault(b["report"], []).append(b["fight"])
+    for code, fids in by_report.items():
+        res = _rankings(wcl, code, sorted(fids))
+        if res.get("error") and "points remaining" in str(res["error"]).lower():
+            ok = False
+        rows = (res.get("dps") or {}).get("data") if isinstance(res.get("dps"), dict) else None
+        for x in rows or []:
+            sp = x.get("speed") if isinstance(x, dict) else None
+            for b in fastest.values():
+                if b["report"] == code and b["fight"] == x.get("fightID") and isinstance(sp, dict) and sp.get("rankPercent") is not None:
+                    b["pct"], b["ms"], b["rank"] = sp["rankPercent"], x.get("duration") or b["ms"], sp.get("rank")
+    cur["speed_best"] = fastest
     cur["guild_speed"], cur["schema"] = speed, schema
     if ok:
         cur["guild_speed_at"] = time.time()

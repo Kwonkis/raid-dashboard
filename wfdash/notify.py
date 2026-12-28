@@ -75,11 +75,31 @@ def summary(ds: dict) -> dict:
         # 길드 올스타 순위·점수: 와우로그 '속도' 올스타(zone/rankings?metric=speed)의 지역(한국) 순위.
         # 점수는 API 가 주는 경우에만 채운다(순위 항목에 점수 같은 값이 있으면 그 값)
         speed = ((rk.get("guild_speed") or {}).get(str(zid)) or {}).get("regionRank") or {}
-        points = next((speed[k] for k in ("points", "score", "total", "amount") if isinstance(speed.get(k), (int, float))), None)
+        # 점수는 API 에 없어서 와우로그 공식으로 계산한다(네임드마다 가장 좋은 처치 한 번):
+        #   max(100 × 1위 시간 ÷ 우리 시간, 우리 속도 백분위) + 20 × 1위 시간 ÷ 우리 시간. 1위 시간을 모르는 네임드가 있으면 내지 않는다
+        tops, fresh = rk.get("speed_top") or {}, rk.get("speed_best") or {}
+        per_boss, missing = {}, False
+        mine: dict = {}                                     # 네임드별 우리 기록: 순위 수집 때 다시 받은 값이 있으면 그것, 없으면 로그에 적힌 값
+        for f in ds["fights"]:
+            if f["enc"] in ids and f["kill"] and f.get("spd") and (f["enc"] not in mine or f["spd"]["ms"] < mine[f["enc"]]["ms"]):
+                mine[f["enc"]] = f["spd"]
+        for e in ids:
+            b = fresh.get(str(e))
+            if b and b.get("pct") is not None:
+                mine[e] = b
+        for e, b in mine.items():
+            t1 = tops.get(str(e))
+            if not t1:
+                missing = True
+                continue
+            n_ = min(1.0, t1 / b["ms"])
+            per_boss[e] = max(100 * n_, b["pct"]) + 20 * n_
+        # 와우로그 순위표에 길드가 올라 있는 공격대만 점수를 낸다(순위가 없으면 점수도 비운다)
+        points = round(sum(per_boss.values()), 2) if per_boss and not missing and speed.get("number") else None
         zones.append({"id": zid, "name": ZONE_KO.get(zid) or encs[0].get("zone") or str(zid), "bosses": bosses,
                       "killed": sum(b["killed"] for b in bosses), "total": len((ds.get("zone_bosses") or {}).get(str(zid)) or encs),
                       "cons_rate": round(ok / total * 100, 1) if total else None,
-                      "star_points": points, "rank": speed.get("number")})
+                      "star_points": points, "star_bosses": len(per_boss), "rank": speed.get("number")})
     return {
         "week": weeks[-1]["label"], "zones": zones,
         "top_dps": top("dps"), "top_healer": top("healer"), "most_improved": gains[0] if gains else None,
@@ -156,7 +176,7 @@ def render_image(ds: dict, path) -> None:
         ax.text(768, y + 14, f"처치 {z['killed']} / {z['total']}", fontsize=10.5, color=INK2, va="center", ha="right")
         y += 34
         tiles = [("길드 올스타 점수", "–" if z["star_points"] is None else f"{z['star_points']:,.2f}",
-                  "" if z["star_points"] is not None else "점수 자료 없음"),
+                  f"네임드 {z['star_bosses']}개 · 계산값" if z["star_points"] is not None else "점수 자료 없음"),
                  ("길드 올스타 순위 (한국)", "–" if not z["rank"] else f"{z['rank']}위", "" if z["rank"] else "순위 없음"),
                  ("도핑 준수율", "미설정" if z["cons_rate"] is None else f"{z['cons_rate']:.0f}%", "")]
         for i, (label, value, sub) in enumerate(tiles):

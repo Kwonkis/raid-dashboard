@@ -1146,6 +1146,13 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         parse_dps = _parse_lookup(rk.get("dps"))
         parse_hps = _parse_lookup(rk.get("hps"))
         rankings_seen = rankings_seen or bool(parse_dps or parse_hps)
+        # 처치 전투의 속도 순위(와우로그가 매긴 처치 시간 ms 와 속도 백분위) — 길드 올스타 점수 계산에 쓴다
+        speed_of = {}
+        for kind_ in ("dps", "hps"):
+            for x_ in ((rk.get(kind_) or {}).get("data") or []) if isinstance(rk.get(kind_), dict) else []:
+                sp_ = x_.get("speed") if isinstance(x_, dict) else None
+                if isinstance(sp_, dict) and sp_.get("rankPercent") is not None and x_.get("duration"):
+                    speed_of[x_.get("fightID")] = {"ms": x_["duration"], "pct": sp_["rankPercent"]}
 
         for f in fights:
             fid = f["id"]
@@ -1662,6 +1669,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                 "size": f.get("size"), "raid_dps": round(sum(r["dps"] for r in rows)),
                 "deaths": len(counted), "n": len(rows),
                 "url": f"https://{site_host}/reports/{code}#fight={fid}",
+                **({"spd": speed_of[fid]} if kill and fid in speed_of else {}),
             })
 
     rank_file = C.DATA_DIR / "rankings.json"
@@ -1916,7 +1924,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         "players": sorted(players.values(), key=lambda p: (0 if p["roster"] else 1 if p["bench"] else 2, ["tank", "healer", "dps"].index(p["role"]), p["name"])),
         "reports": reports_out, "fights": fights_out, "pf": pf_out, "deaths": deaths_out, "kicks": kicks_out,
         "rules": rules_out,
-        "rankings": {"guild": extras.get("guild") or {}, "guild_speed": extras.get("guild_speed") or {}, "players": allstars},
+        "rankings": {"guild": extras.get("guild") or {}, "guild_speed": extras.get("guild_speed") or {},
+                     "speed_top": extras.get("speed_top") or {}, "speed_best": extras.get("speed_best") or {}, "players": allstars},
         "mech": mech_out,
         "plays": plays_out,
         "zone_bosses": zone_bosses,
