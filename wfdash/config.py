@@ -210,6 +210,7 @@ def normalize_rules(raw: dict | None) -> dict:
                 "wave_cast_ids": [int(x) for x in (r.get("wave_cast_ids") or [])],
                 # 시전당 맞은 횟수(type: hits_per_cast): chain_gap 초 안에 이어진 타격은 한 번의 시전, min_hits 회 이상이면 실수
                 "chain_gap": float(r.get("chain_gap_seconds") or 15), "min_hits": int(r.get("min_hits") or 2),
+                "count_ticks": bool(r.get("count_ticks", False)),       # 지속 피해(틱)로만 찍히는 기술이면 틱도 센다
                 # 디버프가 터질 때 다른 사람을 맞게 함(type: debuff_splash): 터지는 시점 = 풀릴 때(remove) / 걸린 직후(apply)
                 "splash_at": "apply" if str(r.get("splash_at") or "").lower() == "apply" else "remove",
                 "melee_only": bool(r.get("melee_only", False)),          # move_after: 근접 딜러만 판정

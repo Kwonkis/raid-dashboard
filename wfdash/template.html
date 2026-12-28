@@ -236,6 +236,10 @@ function themeButtons(){
 }
 const RAMP_L = ["#cce3fd","#9dc8f7","#6aabf1","#338ced","#2370cd","#1757ac","#0e3d7e"];
 const rampColor = t => { const r = dark() ? [...RAMP_L].reverse() : RAMP_L; return r[Math.max(0, Math.min(r.length-1, Math.floor(t*r.length)))]; };
+// 와우로그의 파스 점수 색: [이 값 이상, 바탕색, 글자색, 구간 이름]. 개인 추이의 파스 % 표에 쓴다
+const PARSE_BANDS = [[100, "#e5cc80", "#0b0b0b", "100"], [99, "#e268a8", "#0b0b0b", "99"], [95, "#ff8000", "#0b0b0b", "95~98"],
+  [75, "#a335ee", "#ffffff", "75~94"], [50, "#0070ff", "#ffffff", "50~74"], [25, "#1eff00", "#0b0b0b", "25~49"], [0, "#666666", "#ffffff", "0~24"]];
+const parseBand = v => PARSE_BANDS.find(b => v >= b[0]) || PARSE_BANDS[PARSE_BANDS.length - 1];
 const inkOn = hex => { const n = parseInt(hex.slice(1),16), L = (0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255)); return L > 150 ? "#0b0b0b" : "#ffffff"; };
 
 const tipEl = document.getElementById("tip");
@@ -572,15 +576,16 @@ function viewTrend(){
     const tr = h("tr", null, nameCell(p));
     vals.forEach((v,i) => {
       if (v == null){ tr.append(h("td", {class:"cell", style:{color:"var(--ink2)"}}, "–")); return; }
-      const col = rampColor(hi > lo ? (v-lo)/(hi-lo)*0.999 : 0.5);
-      tr.append(tip(h("td", {class:"cell", style:{background:col, color:inkOn(col)}}, fmt1(v)), [fmt1(v), `${p.name} · ${WEEKS[i].label}`, METRICS[m]]));
+      const band = m === "parse" ? parseBand(v) : null, col = band ? band[1] : rampColor(hi > lo ? (v-lo)/(hi-lo)*0.999 : 0.5);
+      tr.append(tip(h("td", {class:"cell", style:{background:col, color: band ? band[2] : inkOn(col)}}, fmt1(v)), [fmt1(v), `${p.name} · ${WEEKS[i].label}`, METRICS[m]]));
     });
     const a = vals[vals.length-1], b = vals.length > 1 ? vals[vals.length-2] : null;
     tr.append(h("td", {class:"num"}, a == null || b == null ? "–" : (a-b > 0 ? "▲ +" : a-b < 0 ? "▼ " : "") + fmt1(a-b)));
     tb.append(tr);
   }
   t.append(tb);
-  const scale = h("div", {class:"scale"}, fmt1(lo), [0.05,0.2,0.35,0.5,0.65,0.8,0.95].map(x => h("i", {style:{background:rampColor(x)}})), fmt1(hi), " · 오른쪽 색일수록 값이 큼" );
+  const scale = m === "parse" ? h("div", {class:"scale"}, "와우로그 점수 색 · ", [...PARSE_BANDS].reverse().flatMap(b => [h("i", {style:{background:b[1]}}), b[3] + " "]))
+    : h("div", {class:"scale"}, fmt1(lo), [0.05,0.2,0.35,0.5,0.65,0.8,0.95].map(x => h("i", {style:{background:rampColor(x)}})), fmt1(hi), " · 오른쪽 색일수록 값이 큼" );
   return h("div", {class:"grid"}, seg, card("인원별 주차 추이 — " + (zone ? zone.name + " · " : "") + METRICS[m], METRIC_NOTE[m], rosterNote(), all.length ? h("div", {class:"scroll"}, t) : h("div", {class:"empty"}, "이 지표는 아직 값이 없습니다."), all.length ? scale : null));
 }
 
@@ -1145,7 +1150,7 @@ function viewMiss(){
           stat = [h("b", null, fmt(cnt("splash"))), `회 / ${fmt(jd.length)}회`];
         } else {
           if (!r.unverified) tally.miss += cnt("multi");
-          line = `시전 ${fmt(nInfo)}회 — ${r.min_hits}회 이상 맞음 ${cnt("multi")}건 · 1회만 맞음 ${cnt("single")}건`;
+          line = `밟은 횟수 ${fmt(jd.length)}건 — ${r.min_hits}회 이상 맞음 ${cnt("multi")}건 · 1회만 맞고 빠짐 ${cnt("single")}건`;
           stat = [h("b", null, fmt(cnt("multi"))), `건 / 판정 ${fmt(jd.length)}건`];
         }
       } else if (r.type === "death_by"){ tally.miss += mine.length; stat = [h("b", null, fmt(mine.length)), `회 · ${people(mine)}명`]; }
@@ -1173,7 +1178,7 @@ function viewMiss(){
         : r.type === "target_priority" ? (m => `${m.bad}회 / ${m.n + m.bad}회`)
         : r.type === "ally_target" ? (m => m.sec == null ? "공격 없음" : `첫 공격 ${m.sec}초`)
         : r.type === "debuff_splash" ? (m => `${m.n}명 맞음`)
-        : r.type === "hits_per_cast" ? (m => `${m.n}회 / ${m.of}회`)
+        : r.type === "hits_per_cast" ? (m => `${m.n}회 연속`)
         : r.type === "cooldown_use" ? (m => m.spell) : (() => "");
       // 표가 4줄에서 접히므로 횟수가 많은 사람이 먼저 보이게 한다(같으면 명단 안 사람 먼저)
       const rows = Object.values(g).filter(x => x.list.length).sort((a,b) => b.list.length - a.list.length || tierRank(a.name) - tierRank(b.name) || a.name.localeCompare(b.name));
