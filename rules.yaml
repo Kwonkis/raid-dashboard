@@ -211,7 +211,8 @@ must_interrupt:
 #  type: target_priority → priority_names 에 적은 순서대로 쳐야 하는 기믹(순서를 어긴 타격 수는 실수, 지킨 비율은 잘한 점)
 #  type: ally_target → debuff_ids 가 걸린 아군을 window_seconds 안에 쳐야 하는 기믹(안 치면 실수, 준 피해 순위는 잘한 점)
 #  type: debuff_splash → debuff_ids 가 터질 때 damage_ids 피해를 다른 사람도 맞으면 걸린 사람의 실수(splash_at: remove / apply)
-#  type: hits_per_cast → damage_ids 의 직접 피해를 시전(chain_gap_seconds 안에 이어진 타격)마다 세어 min_hits 회 이상이면 실수
+#  type: hits_per_cast → damage_ids 를 사람마다 한 번 밟은 구간(chain_gap_seconds 안에 이어진 기록)별로 세어 min_hits 회 이상이면 실수,
+#      한 번만 맞고 빠졌으면 잘한 점. 틱으로만 찍히는 기술은 count_ticks: true
 #  move_after 에 melee_only: true → 근접 딜러만 판정합니다
 #  hit_count 에 skip_first_seconds: 20 → 전투 시작 뒤 20초 안의 타격은 세지 않습니다
 #  add_damage 에 target_match: [whelp] → 적 이름(영문)에 그 낱말이 들어 있으면 대상(정확한 이름은 target_names)
@@ -749,12 +750,18 @@ mechanics:
   # ── 2026-12-28 추가(8차): 지하 심굴 — 맞은 횟수로 바로 셀 수 있는 항목 ─────────────────────────
   # 주문 ID 는 수집된 기록의 '받은 피해' 목록에서 찾았습니다. 다음 수집에서 사람별 횟수가 채워집니다
   # 아메스렉스(Amethrax)
+  #  불안정한 자수정(Unstable Amethyst)은 밟고 있는 동안 1초마다 틱으로만 찍힙니다 → 한 번 밟은 구간마다 몇 틱 맞았는지 봅니다
+  #  2틱 이상 = 바로 안 빠짐(실수), 1틱만 = 바로 빠짐(잘한 점). 단순 '맞은 횟수'는 이 항목으로 바꿨습니다(2026-12-28)
   - key: amethrax_unstable
     label: 불안정한 자수정      # Unstable Amethyst
     encounter_id: 3484
-    type: hit_count
+    type: hits_per_cast
     damage_ids: [1306262]
-    mistake: 맞음
+    chain_gap_seconds: 2.5    # 한 사람의 틱이 이 시간 안에 이어지면 같은 구간(한 번 밟은 것)
+    min_hits: 2
+    count_ticks: true
+    mistake: 2틱 이상 맞음
+    praise: 1틱만 맞음
   # 델라나르 송우드(Del'lynar Songwood)
   - key: dellynar_cascade
     label: 쏟아지는 비전        # Arcane Cascade (비전 환영)
@@ -836,7 +843,7 @@ mechanics:
     target_names: [Onyxian Lair Guard, Onyxian Whelp]
 
   # ── 2026-12-28 추가(10차): 지하 심굴 — 전투 기록을 따져서 판정하는 항목 ─────────────────────────────
-  # 얽힌발톱(Elder Tangleclaw) — 토템이 나오면 2초 안에 토템으로 전환(고통 흑마법사·암흑 사제 제외)
+  # 얽힌발톱(Elder Tangleclaw) — 토템이 나오면 3초 안에 토템으로 전환(고통 흑마법사·암흑 사제 제외)
   #  묶음이 나오는 시각 = 토템 소환(1298801)·토템 부활(1302496) 시전. '파괴의 물' = Crushing Waters(물의 토템이 부르는 적)
   - key: tangleclaw_switch
     label: 토템 딜 전환
@@ -846,11 +853,11 @@ mechanics:
     boss_names: [Elder Tangleclaw]
     wave_cast_ids: [1298801, 1302496]
     target_match: [Crushing Waters]     # 시전 없이 뒤늦게 나오는 적(처음 맞은 시각부터 살아 있던 것으로 봅니다)
-    window_seconds: 2
+    window_seconds: 3         # 2026-12-28: 2초 → 3초로 완화(소환 시전부터 잽니다. 토템은 시전 1.4초쯤 뒤부터 맞기 시작합니다)
     roles: [dps]
     specs_exclude: [Affliction, Shadow]
-    mistake: 2초 넘게 넴드 침
-    praise: 2초 내 전환
+    mistake: 3초 넘게 넴드 침
+    praise: 3초 내 전환
   # 얽힌발톱 — 딜 순서: 파괴의 물 → 불 → 물 → 바람 → 대지의 토템. Raging Rumbler(대지의 토템이 부르는 쫄)는 판정에 넣지 않습니다
   - key: tangleclaw_priority
     label: 토템 딜 순서
@@ -870,18 +877,6 @@ mechanics:
     encounter_id: 3483
     type: add_damage
     target_names: [Corrupted Tear]
-  # 아메스렉스 — 정동석 파동(Geode Pulse): 12초 간격으로 이어지는 타격을 한 번의 시전으로 묶어, 그 안에서 맞은 횟수
-  #  ※ 지금 기록에서는 살아 있는 전원이 모든 타격을 맞습니다(피할 수 있는 기술인지 확인 필요) → unverified
-  - key: amethrax_pulse
-    label: 정동석 파동
-    encounter_id: 3484
-    type: hits_per_cast
-    damage_ids: [1305867]
-    chain_gap_seconds: 15
-    min_hits: 2
-    mistake: 2회 이상 맞음
-    praise: 1회만 맞음
-    unverified: true
   # 델라나르 송우드 — 룬 폭풍우(Runic Tempest): 걸린 사람(1295651)과 그 주변이 1초 뒤 피해(1295659)를 받습니다
   - key: dellynar_tempest_splash
     label: 룬 폭풍우
