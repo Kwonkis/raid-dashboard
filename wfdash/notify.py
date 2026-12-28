@@ -176,7 +176,7 @@ def render_image(ds: dict, path) -> None:
         ax.text(768, y + 14, f"처치 {z['killed']} / {z['total']}", fontsize=10.5, color=INK2, va="center", ha="right")
         y += 34
         tiles = [("길드 올스타 점수", "–" if z["star_points"] is None else f"{z['star_points']:,.2f}",
-                  f"네임드 {z['star_bosses']}개 · 계산값" if z["star_points"] is not None else "점수 자료 없음"),
+                  "" if z["star_points"] is not None else "점수 자료 없음"),
                  ("길드 올스타 순위 (한국)", "–" if not z["rank"] else f"{z['rank']}위", "" if z["rank"] else "순위 없음"),
                  ("도핑 준수율", "미설정" if z["cons_rate"] is None else f"{z['cons_rate']:.0f}%", "")]
         for i, (label, value, sub) in enumerate(tiles):
