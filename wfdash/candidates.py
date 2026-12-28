@@ -42,7 +42,7 @@ def build(raws: list[dict], rules: dict, ko_names: dict, dup: set, generated_at:
         zone = base.get("zone") or {}
         fights = {f["id"]: f for f in base.get("fights") or []}
         ok_fight = {fid for fid, f in fights.items()
-                    if encounter_zone(f.get("encounterID") or 0, zone)[0] != 0 and (code, fid) not in dup}
+                    if encounter_zone(f.get("encounterID") or 0, zone, f.get("name"))[0] != 0 and (code, fid) not in dup}
         if cat:
             with_cat += 1
         for src in (raw.get("aura_names"), cat.get("names")):
@@ -78,7 +78,7 @@ def build(raws: list[dict], rules: dict, ko_names: dict, dup: set, generated_at:
 
         def boss(enc: int) -> dict:
             f = next((x for x in fights.values() if x.get("encounterID") == enc), {})
-            zid, zname = encounter_zone(enc, zone)
+            zid, zname = encounter_zone(enc, zone, f.get("name"))
             return bosses.setdefault(enc, {"id": enc, "name": ko_names.get(enc) or f.get("name") or f"네임드 {enc}",
                                            "zone_id": zid, "zone": zname, "kicks": {}, "taken": {}, "fights": 0})
 
@@ -90,7 +90,7 @@ def build(raws: list[dict], rules: dict, ko_names: dict, dup: set, generated_at:
                 k["cut"] += 1
         for enc_s, tabs in (cat.get("enc") or {}).items():
             enc = int(enc_s)
-            if encounter_zone(enc, zone)[0] == 0:
+            if encounter_zone(enc, zone, next((x.get("name") for x in fights.values() if x.get("encounterID") == enc), None))[0] == 0:
                 continue
             b = boss(enc)
             for row in tabs.get("ecasts") or []:

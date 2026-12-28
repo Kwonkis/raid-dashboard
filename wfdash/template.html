@@ -376,6 +376,7 @@ const ZONES = (() => {
   const m = new Map();
   for (const e of DS.encounters) if (!m.has(zoneOf(e))) m.set(zoneOf(e), e.zone);
   for (const z of Object.keys(DS.rankings.guild || {})) if (!m.has(+z)) m.set(+z, null);
+  for (const z of DS.meta.raid_zones || []) if (!m.has(z.id)) m.set(z.id, z.name);      // 아직 기록이 없는 공격대도 탭을 만든다
   const pos = id => { const i = ZONE_ORDER.indexOf(id); return i < 0 ? 99 : i; };
   return [...m].filter(([id]) => id !== 0).map(([id, name]) => ({id, name: (DS.meta.zone_labels || {})[id] || ZONE_KO[id] || name || "존 " + id}))
     .sort((a, b) => pos(a.id) - pos(b.id) || a.id - b.id);
@@ -806,6 +807,19 @@ function raidScores(zEnc, wk){
   const pf = DS.pf.filter(inZ), plays = (DS.plays || []).filter(inZ), mech = (DS.mech || []).filter(inZ);
   const allTries = new Set(pf.map(r => r.report+"#"+r.fight)).size;
   if (!allTries) return null;
+  // 한 주에 조를 나눠 따로 돈 경우(10인 공격대를 두 번): 참여자가 절반 이상 겹치는 리포트끼리 한 조로 묶는다.
+  // 같은 조가 이틀에 걸쳐 올린 리포트는 한 조가 되고, 사람이 다른 두 조는 따로 남는다. 참여율과 횟수 보정은 자기 조의 트라이가 기준이다
+  const repWho = {}, repFights = {};
+  for (const r of pf){ (repWho[r.report] = repWho[r.report] || new Set()).add(r.name); (repFights[r.report] = repFights[r.report] || new Set()).add(r.fight); }
+  const reps = Object.keys(repWho), root = Object.fromEntries(reps.map(c => [c, c])), find = c => root[c] === c ? c : (root[c] = find(root[c]));
+  for (let i = 0; i < reps.length; i++) for (let j = i + 1; j < reps.length; j++){
+    const a = repWho[reps[i]], b = repWho[reps[j]], both = [...a].filter(n => b.has(n)).length;
+    if (both >= Math.min(a.size, b.size) / 2) root[find(reps[i])] = find(reps[j]);
+  }
+  const runTries = {}, runOf = {};                 // 조별 트라이 수, 사람별 참여한 조
+  for (const c of reps){ const g = find(c); runTries[g] = (runTries[g] || 0) + repFights[c].size; for (const n of repWho[c]) (runOf[n] = runOf[n] || new Set()).add(g); }
+  const runs = Object.values(runTries).sort((a,b) => b - a);
+  const baseOf = n => sum([...(runOf[n] || [])].map(g => runTries[g])) || allTries;
   const RULE = Object.fromEntries((DS.rules.mechanics || []).filter(r => r.configured).map(r => [r.key, r]));
   const PL = Object.fromEntries(DS.players.map(p => [p.name, p]));
   const P = {}, get = n => (P[n] = P[n] || {name:n, tries:0, kills:0, plus:0, minus:0, plusIn:[], minusIn:[], parses:[], cons:{}});
@@ -822,7 +836,7 @@ function raidScores(zEnc, wk){
     list.forEach(([n, v], i) => { if (!i || Math.abs(v - list[i-1][1]) > 1e-9) rk = i + 1; const pt = itemPts(rk); if (pt <= 0) return;
       if (sign > 0){ P[n].plus += pt; P[n].plusIn.push([pt, `${label} ${rk}위`]); } else { P[n].minus += pt; P[n].minusIn.push([pt, `${label} ${rk}번째로 많음`]); } });
   };
-  const EN = Object.fromEntries(DS.encounters.map(e => [e.id, e.name])), scale = n => allTries / P[n].tries;   // 덜 뛴 사람이 유리하지 않게 횟수를 보정
+  const EN = Object.fromEntries(DS.encounters.map(e => [e.id, e.name])), scale = n => baseOf(n) / P[n].tries;   // 덜 뛴 사람이 유리하지 않게 횟수를 보정(자기 조 트라이 기준)
   let hasRule = false;
   // 실수 1) 폭발·해제 기믹: '본진에서 풀림'의 해제한 사람은 한 건을 mistake_dispeller 건으로 낮춰 센다
   const oldBy = {};
@@ -866,7 +880,8 @@ function raidScores(zEnc, wk){
     // 잘한 점: 값이 큰 순서
     if (isGoodRule(r)) award(goodValues(r, mine), label + (r.praise && r.type !== "add_damage" && r.type !== "heal_target" ? " " + r.praise : ""), 1);
   }
-  const rows = Object.values(P).filter(x => x.tries >= allTries * W.min_tries_pct / 100);
+  for (const x of Object.values(P)) x.base = baseOf(x.name);
+  const rows = Object.values(P).filter(x => x.tries >= x.base * W.min_tries_pct / 100);
   for (const x of rows) x.net = x.plus - x.minus;
   // 택틱: 더한 값이 큰 순서로 1위 tactics 점, 한 순위마다 rank_step 씩 낮춘다(동률은 같은 순위)
   const byNet = [...rows].sort((a,b) => b.net - a.net);
@@ -882,7 +897,7 @@ function raidScores(zEnc, wk){
   }
   rows.sort((a,b) => b.total - a.total || a.name.localeCompare(b.name));
   rows.forEach((x,i) => { x.rank = i && Math.round(rows[i-1].total * 10) === Math.round(x.total * 10) ? rows[i-1].rank : i + 1; });
-  return {rows, W, allTries, hasRule};
+  return {rows, W, allTries, hasRule, runs};
 }
 const STAR = {1:["gold","금별"], 2:["silver","은별"], 3:["bronze","동별"]};
 const starIcon = rank => STAR[rank] ? s("svg", {class:"star " + STAR[rank][0], width:18, height:18, viewBox:"0 0 24 24", role:"img", "aria-label":STAR[rank][1]},
@@ -890,12 +905,12 @@ const starIcon = rank => STAR[rank] ? s("svg", {class:"star " + STAR[rank][0], w
 function scoreCard(zone, wk, zEnc){
   const sc = raidScores(zEnc, wk);
   if (!sc || !sc.rows.length) return null;
-  const {rows, W, allTries, hasRule} = sc, tot = W.tactics + W.log + W.ready, cons = DS.rules.consumables;
+  const {rows, W, allTries, hasRule, runs} = sc, tot = W.tactics + W.log + W.ready, cons = DS.rules.consumables;
   const title = `개인별 판정 점수 — ${zone.name} · ${WL[wk] || ""}`;
   const [btn, desc] = infoToggle(title, [
-    `${fmt(tot)}점 만점 = 택틱 준수 ${fmt(W.tactics)}점 + 로그 ${fmt(W.log)}점 + 준비도 ${fmt(W.ready)}점. 이 주 트라이 ${allTries}회의 ${fmt(W.min_tries_pct)}% 이상을 뛴 사람만 올립니다. 큰 숫자가 점수이고, 그 아래 작은 글씨는 점수의 근거가 된 참고값입니다.`,
+    `${fmt(tot)}점 만점 = 택틱 준수 ${fmt(W.tactics)}점 + 로그 ${fmt(W.log)}점 + 준비도 ${fmt(W.ready)}점. 이 주 트라이 ${allTries}회${runs.length > 1 ? `(조 ${runs.length}개: ${runs.map(n => n + "회").join(" · ")})를 모두 합쳐 집계하고, 자기 조 트라이` : ""}의 ${fmt(W.min_tries_pct)}% 이상을 뛴 사람만 올립니다.${runs.length > 1 ? " 참여자가 절반 이상 겹치는 리포트는 같은 조로 봅니다." : ""} 큰 숫자가 점수이고, 그 아래 작은 글씨는 점수의 근거가 된 참고값입니다.`,
     `택틱: 잘한 점 탭과 실수 탭의 항목마다 순위대로 점수를 줍니다. 잘한 점은 1위 +${W.item_top}점에서 한 순위 내려갈 때마다 ${W.item_step}점씩 줄어 0점까지, 실수는 가장 많이 한 사람 −${W.item_top}점에서 같은 식으로 0점까지입니다. 모두 더한 값(가점 − 감점)이 큰 순서로 줄을 세워 1위 ${fmt(W.tactics)}점, 2위 ${fmt(W.tactics - W.rank_step)}점, 3위 ${fmt(W.tactics - 2 * W.rank_step)}점처럼 한 순위마다 ${W.rank_step}점씩 낮춥니다.`,
-    `실수 항목에서 횟수는 '전체 트라이 ÷ 참여 트라이'를 곱해 비교합니다. '본진에서 풀림'의 해제한 사람은 한 건을 ${W.mistake_dispeller}건으로 낮춰 셉니다. 딜 낮은 순위는 표에 나오는 아래쪽 순위만 감점합니다. 공동 귀책은 귀책자 가운데 그 디버프·버프를 트라이당 가장 적게 지운 사람에게만 1건당 −${W.shared}점(항목당 최대 −${W.shared_cap}점)입니다.`,
+    `실수 항목에서 횟수는 '전체 트라이(조가 나뉜 주는 자기 조) ÷ 참여 트라이'를 곱해 비교합니다. '본진에서 풀림'의 해제한 사람은 한 건을 ${W.mistake_dispeller}건으로 낮춰 셉니다. 딜 낮은 순위는 표에 나오는 아래쪽 순위만 감점합니다. 공동 귀책은 귀책자 가운데 그 디버프·버프를 트라이당 가장 적게 지운 사람에게만 1건당 −${W.shared}점(항목당 최대 −${W.shared_cap}점)입니다.`,
     `로그: 이 주에 처치한 전투의 파스 평균 ÷ 100 × ${fmt(W.log)} (힐러는 치유 파스, 그 외는 딜 파스 — 와우로그 리포트의 Rankings 화면과 같은 값).`,
     `준비도: ${cons.map(c => c.label).join(", ")}의 충족률 평균 × ${fmt(W.ready)} (해당 없는 항목은 빼고 평균).`,
     hasRule ? "숫자 위에 마우스를 올리면 내역이 나옵니다. 배점과 단가는 rules.yaml 의 scoring 에서 바꿉니다." : "이 공격대는 기믹 규칙이 없어 로그와 준비도만으로 환산합니다."]);
@@ -909,7 +924,7 @@ function scoreCard(zone, wk, zEnc){
     const lv = W.alert_below > 0 && x.total <= W.alert_below ? "alert" : W.warn_below > 0 && x.total <= W.warn_below ? "warn" : null;
     return {cls: lv || (x.rank <= 3 ? "top" : null), cells:[
       h("span", {class:"rkc"}, starIcon(x.rank), fmt(x.rank)),
-      h("div", {class:"sc who"}, h("span", null, whoCell(x.name)), h("small", {class:"ref"}, `참여 ${x.tries}/${allTries} 트라이`)),
+      h("div", {class:"sc who"}, h("span", null, whoCell(x.name)), h("small", {class:"ref"}, `참여 ${x.tries}/${x.base} 트라이`)),
       h("span", {class:"tot"}, lv ? h("span", {class:"flag " + lv}, lv === "alert" ? W.alert_label : W.warn_label) : null, h("b", {class:"total"}, fmt1(x.total))),
       hasRule ? tip(h("div", {class:"sc", tabindex:0}, h("b", null, fmt(x.sTact)), h("small", {class:"ref"}, `잘한 점 +${fmt1(x.plus)} · 실수 −${fmt1(x.minus)} · ${x.tRank}위`)), tactTip) : cell("–", "기믹 규칙 없음"),
       cell(fmt1(x.sLog), x.parse == null ? "파스 기록 없음" : `파스 평균 ${fmt1(x.parse)}`),

@@ -90,7 +90,9 @@ def check(cfg: dict) -> None:
 def list_reports(wcl: WCL, cfg: dict) -> list[dict]:
     out, page = [], 1
     start = _ms(cfg["collect"]["since"])
-    zones = set(cfg["collect"].get("zones") or [])
+    from .metrics import ZONE_ENCOUNTERS            # 순환 참조 방지
+    # 공격대 리포트만 받는다(던전 리포트는 받지 않는다). config.yaml collect.zones 에 적은 존은 추가로 받는다
+    zones = set(ZONE_ENCOUNTERS) | {int(z) for z in cfg["collect"].get("zones") or []}
     while True:
         data, _ = wcl.query(Q_REPORTS, {"gid": cfg["guild"]["id"], "page": page, "start": start})
         block = (data.get("reportData") or {}).get("reports") or {}

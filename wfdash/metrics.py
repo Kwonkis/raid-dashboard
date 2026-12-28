@@ -27,6 +27,11 @@ def roster_and_zones() -> tuple[list[str], list[int]]:
         z = (raw["base"].get("zone") or {}).get("id")
         if z:
             zones.add(z)
+        for f in raw["base"].get("fights") or []:           # 다른 공격대 로그에 섞여 올라온 공격대(오닉시아)도 순위 조회 대상
+            if f.get("encounterID"):
+                fz = encounter_zone(f["encounterID"], raw["base"].get("zone") or {}, f.get("name"))[0]
+                if fz:
+                    zones.add(fz)
         for a in (raw["base"].get("masterData") or {}).get("actors") or []:
             names.add(a["name"])
     return sorted(names), sorted(zones)
@@ -65,10 +70,23 @@ def _roles(pd) -> dict[int, tuple[str, str]]:
 
 # 네임드가 실제로 속한 공격대. 리포트에 붙은 공격대 이름만 믿으면, 하이잘 로그에 섞여 올라온
 # 지하 심굴 네임드나 던전 전투가 하이잘로 집계된다(와우로그 --list-zones 기준 목록).
+# 여기 적힌 공격대만 집계한다. 던전(존 3000 'Dungeons')이나 공격대 로그에 섞인 던전 전투는 집계하지 않는다.
+# 새 공격대가 나오면 여기에 추가하거나, config.yaml 의 collect.zones 에 존 ID 를 적는다.
 ZONE_ENCOUNTERS = {
     3002: ("Hyjal Summit", set(range(3337, 3350))),
-    3003: ("Barrow Deeps", {3483, 3484, 3485, 3486, 3487, 3489, 3490, 3491}),
+    3003: ("Barrow Deeps", {3483, 3484, 3485, 3486, 3487, 3488, 3489, 3490, 3491}),
+    3001: ("Onyxia", {251084}),     # 하이잘 로그에 이어서 올라온 오닉시아 전투(2026-12-26)에서 확인한 ID
 }
+# 네임드 ID 가 달라져도 놓치지 않게: 네임드 영문 이름에 이 낱말이 들어 있으면 그 공격대로 본다(다른 공격대 로그에 섞여 있어도)
+ZONE_NAME_MATCH = {3001: ("onyxia",)}
+# 영문 이름으로 붙이는 한글 이름(ID 를 모르는 네임드)
+NAME_KO = {"onyxia": "오닉시아"}
+EXTRA_ZONES: set[int] = set()       # config.yaml collect.zones 에 적은 존(위 목록에 없는 공격대를 리포트 단위로 집계)
+
+
+def name_ko(name) -> str | None:
+    low = str(name or "").casefold()
+    return next((ko for key, ko in NAME_KO.items() if key in low), None)
 
 
 # 네임드 한글 이름. 하이잘 정상은 운영진이 확인한 표기, 지하 심굴은 번역 추정(인게임 표기와 다르면
@@ -78,6 +96,7 @@ ENCOUNTER_KO = {
     3341: "월식의 여사제", 3342: "장로 민데렐", 3343: "추적자 스틸윈드", 3344: "부패의 고대정령",
     3345: "심연의 가랄리스", 3346: "카스리스", 3347: "가시의 의회", 3348: "꿈에 속박된 나이서스", 3349: "야생왕",
     3489: "칼락스", 3486: "장로 엉킨발톱", 3491: "한기포효", 3483: "슬픔의 샘", 3484: "아메트락스",
+    3488: "움브리노스",       # Umbrinoth — 번역 추정
 }
 
 
@@ -141,15 +160,23 @@ def duplicate_fights(raws: list[dict]) -> set:
     return drop
 
 
-def encounter_zone(enc: int, report_zone: dict) -> tuple:
-    """네임드 ID → (공격대 ID, 이름). 목록에 있으면 그 공격대, 목록을 아는 공격대의 리포트인데
-    목록에 없는 전투(던전 등)는 '기타', 목록을 모르는 공격대는 리포트에 적힌 공격대를 따른다."""
-    for zid, (name, ids) in ZONE_ENCOUNTERS.items():
+def encounter_zone(enc: int, report_zone: dict, name: str | None = None) -> tuple:
+    """네임드 ID → (공격대 ID, 이름). 집계하지 않는 전투(던전, 목록에 없는 공격대)는 (0, '기타').
+    1) 네임드 목록에 있으면 그 공격대  2) 이름으로 가리는 공격대(오닉시아)는 네임드 이름이 맞으면 그 공격대
+    3) config.yaml collect.zones 에 따로 적은 존의 리포트는 리포트에 적힌 존을 따른다."""
+    for zid, (zname, ids) in ZONE_ENCOUNTERS.items():
         if enc in ids:
-            return zid, name
-    if report_zone.get("id") in ZONE_ENCOUNTERS:
+            return zid, zname
+    low = str(name or "").casefold()
+    for zid, keys in ZONE_NAME_MATCH.items():
+        if low and any(k in low for k in keys):
+            return zid, ZONE_ENCOUNTERS[zid][0]
+    rz = report_zone.get("id")
+    if rz in ZONE_ENCOUNTERS:
         return 0, "기타"
-    return report_zone.get("id"), report_zone.get("name")
+    if rz in EXTRA_ZONES:
+        return rz, report_zone.get("name")
+    return 0, "기타"
 
 
 POTION_KEY = "potion_use"     # 물약·룬 준수 여부를 담는 도핑 항목 키
@@ -809,11 +836,20 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     raws = load_raw()
     dup = set() if demo else duplicate_fights(raws)
     ko_names = {**ENCOUNTER_KO, **{int(k): str(v) for k, v in (cfg.get("encounter_names") or {}).items()}}
+    EXTRA_ZONES.clear()
+    EXTRA_ZONES.update(int(z) for z in (cfg.get("collect") or {}).get("zones") or [] if int(z) not in ZONE_ENCOUNTERS)
+    left_out: dict[str, int] = {}                           # 집계하지 않은 전투(던전 등) — 존 이름별 전투 수
     for raw in raws:
         base = raw["base"]
         code = base["code"]
         t0 = base["startTime"]
         zone = base.get("zone") or {}
+        n_enc = [f for f in base.get("fights") or [] if f.get("encounterID")]
+        n_out = [f for f in n_enc if encounter_zone(f["encounterID"], zone, f.get("name"))[0] == 0]
+        if n_out:
+            left_out[zone.get("name") or "?"] = left_out.get(zone.get("name") or "?", 0) + len(n_out)
+        if len(n_out) == len(n_enc):
+            continue                                        # 공격대 전투가 하나도 없는 리포트(던전)는 통째로 뺀다
         wkey, wlabel = week_of(t0, cfg["week"])
         weeks[wkey] = wlabel
         actors = {a["id"]: a for a in (base.get("masterData") or {}).get("actors") or []}
@@ -948,10 +984,10 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             dur = max((f["endTime"] - f["startTime"]) / 1000.0, 1.0)
             kill = bool(f.get("kill"))
             enc = f.get("encounterID") or 0
-            ez_id, ez_name = encounter_zone(enc, zone)
+            ez_id, ez_name = encounter_zone(enc, zone, f.get("name"))
             if ez_id == 0 or (code, fid) in dup:
                 continue        # 공격대가 아닌 전투(던전 등)와 중복으로 올라온 전투는 집계하지 않는다
-            encounters.setdefault(enc, {"id": enc, "name": ko_names.get(enc) or f.get("name"), "name_en": f.get("name"),
+            encounters.setdefault(enc, {"id": enc, "name": ko_names.get(enc) or name_ko(f.get("name")) or f.get("name"), "name_en": f.get("name"),
                                         "zone": ez_name, "zone_id": ez_id, "first_seen": t0 + f["startTime"]})
             tables = (raw.get("fights") or {}).get(str(fid)) or {}
             dd = {e.get("id"): e for e in _entries(tables.get("dd")) if e.get("id") in actors}
@@ -1596,7 +1632,16 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     # 공격대별 전체 네임드 목록(진척도의 분모). 로그에 아직 나오지 않은 네임드도 포함한다
     zone_bosses = {str(zid): [{"id": e, "name": ko_names.get(e) or (encounters.get(e) or {}).get("name_en")
                                or ENCOUNTER_EN.get(e) or f"네임드 {e}"} for e in sorted(ids)]
-                   for zid, (_, ids) in ZONE_ENCOUNTERS.items()}
+                   for zid, (_, ids) in ZONE_ENCOUNTERS.items() if ids}
+    for zid, keys in ZONE_NAME_MATCH.items():               # 이름으로 가린 네임드: 로그에 나온 것을 따른다
+        seen = [e for e in encounters.values() if e["zone_id"] == zid]
+        if seen:
+            zone_bosses[str(zid)] = [{"id": e["id"], "name": e["name"]} for e in seen]
+        else:
+            for b in zone_bosses.get(str(zid), []):
+                b["name"] = NAME_KO.get(keys[0], b["name"])
+    if left_out:
+        print("  집계에서 뺀 전투(공격대가 아님): " + ", ".join(f"{k} 리포트 {v}전투" for k, v in sorted(left_out.items())))
     dataset = {
         "meta": {
             "roster": roster_meta,
@@ -1604,6 +1649,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             "region": str(cfg["guild"]["region"]).upper(), "server": cfg["guild"]["server_slug"],
             "generated_at": datetime.now(timezone(timedelta(hours=cfg["week"]["utc_offset_hours"]))).strftime("%Y-%m-%d %H:%M"),
             "guild_url": f"https://{site_host}/guild/id/{cfg['guild']['id']}",
+            "raid_zones": [{"id": zid, "name": zname} for zid, (zname, _) in ZONE_ENCOUNTERS.items()],   # 기록이 없어도 탭을 만든다
             "demo": demo, "parses": rankings_seen, "thresholds": th, "scoring": C.load_scoring(),
         },
         "weeks": [{"key": k, "label": v} for k, v in sorted(weeks.items()) if k in used_weeks or not fights_out],
