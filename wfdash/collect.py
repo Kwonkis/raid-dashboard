@@ -860,6 +860,10 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
         pending = rk_old.get("pending") and time.time() - (rk_old.get("tried_at") or 0) >= RANK_RETRY_SECONDS
         if fresh_data or pending:   # 순위·올스타는 새 전투가 들어왔을 때만 다시 조회 (규칙만 바뀐 경우는 건너뜀)
             _extras(wcl, cfg)
+        # 길드 올스타(속도) 순위는 따로 받는다: 순위 파일을 새로 썼거나 아직 받은 적이 없을 때
+        rk_now = json.loads(rk.read_text(encoding="utf-8")) if rk.exists() else {}
+        if "guild_speed_at" not in rk_now:
+            _guild_allstars(wcl, cfg)
     except WCLPointsError as e:
         short = True
         print(f"::warning::{e} — 받은 데까지 저장하고, 나머지는 사용량이 풀린 뒤 다음 실행에서 이어 받습니다.")
@@ -923,6 +927,59 @@ def _extras(wcl: WCL, cfg: dict) -> None:
         path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
         raise WCLPointsError("순위·올스타 조회 중 시간당 사용량 소진")
     path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+
+
+def _guild_allstars(wcl: WCL, cfg: dict) -> None:
+    """길드 올스타 순위(와우로그 '속도' 올스타 — zone/rankings?metric=speed 화면의 순위)를 받아 rankings.json 에 더한다.
+    - guild_speed: {존: {worldRank: {...}, regionRank: {...}, serverRank: {...}}} — 지역 순위가 '한국 순위'
+    - schema: 와우로그 API 가 길드 순위에 어떤 값을 주는지 적어 둔 것(점수를 받을 길이 있는지 확인하는 용도)
+    실패해도 다른 수집에는 영향이 없다. 성공했을 때만 guild_speed_at 을 적어 다음 실행에서 다시 받지 않는다."""
+    from .metrics import ZONE_ENCOUNTERS            # 순환 참조 방지
+    path = C.DATA_DIR / "rankings.json"
+    cur = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    sel, pos, schema, ok = "number", ["worldRank", "regionRank", "serverRank"], {}, True
+    tname = lambda t: (t or {}).get("name") or ((t or {}).get("ofType") or {}).get("name") or ""
+    scalar = lambda t: (t or {}).get("kind") == "SCALAR" or ((t or {}).get("ofType") or {}).get("kind") == "SCALAR"
+    try:        # 순위 항목에 어떤 값이 있는지부터 물어본다(점수 같은 값이 있으면 함께 받도록)
+        q = """{ gz: __type(name:"GuildZoneRankings"){ fields{ name args{ name } type{ name kind ofType{ name kind } } } }
+                 ps: __type(name:"WorldRegionServerRankPositions"){ fields{ name type{ name kind ofType{ name kind } } } }
+                 rk: __type(name:"Rank"){ fields{ name type{ name kind ofType{ name kind } } } }
+                 gd: __type(name:"Guild"){ fields{ name args{ name } type{ name kind ofType{ name kind } } } }
+                 wd: __type(name:"WorldData"){ fields{ name args{ name } type{ name kind ofType{ name kind } } } }
+                 zn: __type(name:"Zone"){ fields{ name args{ name } type{ name kind ofType{ name kind } } } }
+                 en: __type(name:"Encounter"){ fields{ name args{ name } type{ name kind ofType{ name kind } } } } }"""
+        data, _ = wcl.query(q, {}, tolerate=True)
+        for k, v in (data or {}).items():
+            if v and v.get("fields"):
+                schema[k] = [f["name"] + ("(" + ",".join(a["name"] for a in f.get("args") or []) + ")" if f.get("args") else "")
+                             + ":" + tname(f.get("type")) for f in v["fields"]]
+        rk_f = [f["name"] for f in ((data or {}).get("rk") or {}).get("fields") or [] if scalar(f.get("type"))]
+        ps_f = [f["name"] for f in ((data or {}).get("ps") or {}).get("fields") or [] if tname(f.get("type")) == "Rank"]
+        if rk_f:
+            sel = " ".join(rk_f)
+        if ps_f:
+            pos = ps_f
+    except (WCLError, AttributeError, TypeError, KeyError):
+        pass
+    speed = {}
+    for z in ZONE_ENCOUNTERS:
+        for one in dict.fromkeys([sel, "number"]):          # 값을 넓게 받는 질의가 안 되면 순위 숫자만 받는다
+            q2 = "query($id:Int,$z:Int){ guildData{ guild(id:$id){ zoneRanking(zoneId:$z){ speed{ " \
+                 + " ".join(f"{p}{{ {one} }}" for p in pos) + " } } } } }"
+            try:
+                d2, errs = wcl.query(q2, {"id": cfg["guild"]["id"], "z": z}, tolerate=True)
+                sp = ((((d2 or {}).get("guildData") or {}).get("guild") or {}).get("zoneRanking") or {}).get("speed")
+                if sp:
+                    speed[str(z)] = sp
+                if sp or not errs:
+                    break
+            except (WCLError, AttributeError, TypeError) as e:
+                ok = ok and "points remaining" not in str(e).lower()
+    cur["guild_speed"], cur["schema"] = speed, schema
+    if ok:
+        cur["guild_speed_at"] = time.time()
+    path.write_text(json.dumps(cur, ensure_ascii=False), encoding="utf-8")
+    print("  길드 올스타 순위(지역): " + (", ".join(f"{z} {((v.get('regionRank') or {}).get('number'))}위" for z, v in speed.items()) or "아직 없음"))
 
 
 def spells(cfg: dict, code: str) -> None:

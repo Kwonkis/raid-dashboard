@@ -15,49 +15,73 @@ def _mmss(t):
     return f"{int(t // 60)}:{int(round(t % 60)):02d}"
 
 
+ZONE_KO = {3002: "하이잘 정상", 3003: "지하 심굴", 3001: "오닉시아"}
+
+
 def summary(ds: dict) -> dict:
-    """가장 최근 주차의 요약 수치."""
+    """가장 최근 주차의 요약 수치. 공격대(인던)별로 길드 올스타·도핑 준수율과 네임드별 처치 시간(전주 대비)을 담는다.
+    지수 1위·최다 향상은 고정 인원(명단에 등록된 사람)만 대상으로 한다(명단이 없으면 전원)."""
     weeks = ds["weeks"]
     if not weeks:
         return {}
     wk = weeks[-1]["key"]
     prev = weeks[-2]["key"] if len(weeks) > 1 else None
-    fights = [f for f in ds["fights"] if f["week"] == wk]
     min_s = ds["meta"]["thresholds"]["min_fight_seconds"]
     long_f = {(f["report"], f["fight"]) for f in ds["fights"] if f["dur"] >= min_s}
-    rows = [r for r in ds["pf"] if r["week"] == wk]
-    ok = total = 0
-    for r in rows:
-        if (r["report"], r["fight"]) in long_f:
-            for v in r["cons"].values():
-                if v is not None:
-                    total += 1
-                    ok += 1 if v else 0
-    bosses = []
-    for e in ds["encounters"]:
-        fs = [f for f in fights if f["enc"] == e["id"]]
-        if not fs:
-            continue
-        kills = [f for f in fs if f["kill"]]
-        bosses.append({"name": e["name"], "killed": bool(kills), "tries": len(fs),
-                       "time": min(f["dur"] for f in kills) if kills else None,
-                       "best_left": None if kills else min((f["left"] if f["left"] is not None else 100) for f in fs)})
+    fixed = {p["name"] for p in ds["players"] if p.get("roster") or p.get("bench")}
+    is_fixed = (lambda n: n in fixed) if fixed else (lambda n: True)
 
     def idx_avg(week):
         acc: dict[str, list] = {}
         for r in ds["pf"]:
-            if r["week"] == week and r["kill"] and r["idx"] is not None:
+            if r["week"] == week and r["kill"] and r["idx"] is not None and is_fixed(r["name"]):
                 acc.setdefault((r["name"], r["role"]), []).append(r["idx"])
         return {k: sum(v) / len(v) for k, v in acc.items()}
 
     now, before = idx_avg(wk), (idx_avg(prev) if prev else {})
     top = lambda role: max(((v, n) for (n, ro), v in now.items() if ro == role), default=None)
     gains = sorted(((now[k] - before[k], k[0]) for k in now if k in before), reverse=True)
+
+    rk = ds.get("rankings") or {}
+    order = [z["id"] for z in ds["meta"].get("raid_zones") or []]
+    zone_ids = sorted({e["zone_id"] for e in ds["encounters"]}, key=lambda z: order.index(z) if z in order else 99)
+    zones = []
+    for zid in zone_ids:
+        encs = [e for e in ds["encounters"] if e["zone_id"] == zid]
+        ids = {e["id"] for e in encs}
+        fights = [f for f in ds["fights"] if f["week"] == wk and f["enc"] in ids]
+        if not fights:
+            continue                                    # 이번 주에 가지 않은 공격대
+        best = lambda week, enc: min((f["dur"] for f in ds["fights"] if f["week"] == week and f["enc"] == enc and f["kill"]), default=None)
+        bosses = []
+        for e in encs:
+            fs = [f for f in fights if f["enc"] == e["id"]]
+            if not fs:
+                continue
+            t = best(wk, e["id"])
+            bosses.append({"name": e["name"], "killed": t is not None, "tries": len(fs), "time": t,
+                           "prev": best(prev, e["id"]) if prev else None,
+                           "best_left": None if t is not None else min((f["left"] if f["left"] is not None else 100) for f in fs)})
+        ok = total = 0
+        who = set()
+        for r in ds["pf"]:
+            if r["week"] == wk and r["enc"] in ids:
+                who.add(r["name"])
+                if (r["report"], r["fight"]) in long_f:
+                    for v in r["cons"].values():
+                        if v is not None:
+                            total += 1
+                            ok += 1 if v else 0
+        # 길드 올스타 순위·점수: 와우로그 '속도' 올스타(zone/rankings?metric=speed)의 지역(한국) 순위.
+        # 점수는 API 가 주는 경우에만 채운다(순위 항목에 점수 같은 값이 있으면 그 값)
+        speed = ((rk.get("guild_speed") or {}).get(str(zid)) or {}).get("regionRank") or {}
+        points = next((speed[k] for k in ("points", "score", "total", "amount") if isinstance(speed.get(k), (int, float))), None)
+        zones.append({"id": zid, "name": ZONE_KO.get(zid) or encs[0].get("zone") or str(zid), "bosses": bosses,
+                      "killed": sum(b["killed"] for b in bosses), "total": len((ds.get("zone_bosses") or {}).get(str(zid)) or encs),
+                      "cons_rate": round(ok / total * 100, 1) if total else None,
+                      "star_points": points, "rank": speed.get("number")})
     return {
-        "week": weeks[-1]["label"], "bosses": bosses,
-        "killed": sum(b["killed"] for b in bosses), "total": len(ds["encounters"]),
-        "wipes": sum(1 for f in fights if not f["kill"]), "deaths": sum(f["deaths"] for f in fights),
-        "cons_rate": round(ok / total * 100, 1) if total else None,
+        "week": weeks[-1]["label"], "zones": zones,
         "top_dps": top("dps"), "top_healer": top("healer"), "most_improved": gains[0] if gains else None,
     }
 
@@ -101,6 +125,7 @@ def mark_notified(codes: list[str]) -> None:
 
 
 def render_image(ds: dict, path) -> None:
+    import math
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -111,8 +136,12 @@ def render_image(ds: dict, path) -> None:
     fam = [f for f in FONTS if f in have] or ["DejaVu Sans"]
     plt.rcParams["font.family"] = fam
     sm = summary(ds)
-    rows = sm["bosses"][:9]
-    H = 246 + 36 * max(len(rows), 1) + 28              # 내용 길이에 맞춘 높이 (최대 800x598)
+    if not sm:
+        return                                              # 집계할 주차가 없으면 그리지 않는다
+    zones = sm.get("zones") or []
+    STEP, CARD_H = 30, 78
+    n_rows = lambda z: max(1, math.ceil(len(z["bosses"]) / 2))          # 네임드 표는 두 줄로 나눠 그린다
+    H = 100 + sum(34 + CARD_H + 14 + 24 + STEP * n_rows(z) + 26 for z in zones) + 6
     fig = plt.figure(figsize=(8, H / 100), dpi=100)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 800); ax.set_ylim(H, 0); ax.axis("off")
@@ -120,32 +149,50 @@ def render_image(ds: dict, path) -> None:
     ax.text(32, 44, title, fontsize=17, fontweight="bold", color=INK, va="center")
     ax.text(32, 74, f"갱신 {ds['meta']['generated_at']} · 자료: Warcraft Logs", fontsize=10, color=INK2, va="center")
 
-    tiles = [("처치 네임드", f"{sm['killed']} / {sm['total']}"), ("전멸 횟수", f"{sm['wipes']}"),
-             ("개인 사망", f"{sm['deaths']}"),
-             ("도핑 준수율", "미설정" if sm["cons_rate"] is None else f"{sm['cons_rate']:.0f}%")]
-    w = (800 - 64 - 3 * 12) / 4
-    for i, (label, value) in enumerate(tiles):
-        x = 32 + i * (w + 12)
-        ax.add_patch(FancyBboxPatch((x, 100), w, 92, boxstyle="round,pad=0,rounding_size=8",
-                                    fc="#ffffff", ec=GRID, lw=1))
-        ax.text(x + 14, 124, label, fontsize=10, color=INK2, va="center")
-        ax.text(x + 14, 162, value, fontsize=24, fontweight="bold", color=INK, va="center")
-
-    ax.text(32, 228, "네임드", fontsize=10, color=INK2, va="center")
-    ax.text(470, 228, "결과", fontsize=10, color=INK2, va="center")
-    ax.text(768, 228, "트라이", fontsize=10, color=INK2, va="center", ha="right")
-    y = 246
-    ax.plot([32, 768], [y, y], color=GRID, lw=1)
-    step = 36
-    for b in rows:
-        cy = y + step / 2
-        ax.add_patch(Circle((40, cy), 5, color=GOOD if b["killed"] else WARN))
-        ax.text(56, cy, b["name"], fontsize=12.5, color=INK, va="center")
-        res = f"처치 · {_mmss(b['time'])}" if b["killed"] else f"진행 중 · 남은 체력 {b['best_left']:.0f}%"
-        ax.text(470, cy, res, fontsize=12, color=INK, va="center")
-        ax.text(768, cy, str(b["tries"]), fontsize=12, color=INK, va="center", ha="right")
-        y += step
+    y = 100
+    cw = (800 - 64 - 2 * 12) / 3
+    for z in zones:
+        ax.text(32, y + 14, z["name"], fontsize=14, fontweight="bold", color=INK, va="center")
+        ax.text(768, y + 14, f"처치 {z['killed']} / {z['total']}", fontsize=10.5, color=INK2, va="center", ha="right")
+        y += 34
+        tiles = [("길드 올스타 점수", "–" if z["star_points"] is None else f"{z['star_points']:,.2f}",
+                  "" if z["star_points"] is not None else "점수 자료 없음"),
+                 ("길드 올스타 순위 (한국)", "–" if not z["rank"] else f"{z['rank']}위", "" if z["rank"] else "순위 없음"),
+                 ("도핑 준수율", "미설정" if z["cons_rate"] is None else f"{z['cons_rate']:.0f}%", "")]
+        for i, (label, value, sub) in enumerate(tiles):
+            x = 32 + i * (cw + 12)
+            ax.add_patch(FancyBboxPatch((x, y), cw, CARD_H, boxstyle="round,pad=0,rounding_size=8", fc="#ffffff", ec=GRID, lw=1))
+            ax.text(x + 14, y + 20, label, fontsize=10, color=INK2, va="center")
+            ax.text(x + 14, y + 52, value, fontsize=22, fontweight="bold", color=INK, va="center")
+            if sub:
+                ax.text(x + cw - 12, y + 58, sub, fontsize=8.5, color=INK2, va="center", ha="right")
+        y += CARD_H + 14
+        rows = n_rows(z)
+        for col in range(2 if len(z["bosses"]) > rows else 1):      # 네임드가 한 줄에 다 들어가면 오른쪽 머리글은 그리지 않는다
+            x = 32 + col * 384
+            ax.text(x, y + 10, "네임드", fontsize=9.5, color=INK2, va="center")
+            ax.text(x + 258, y + 10, "처치 시간", fontsize=9.5, color=INK2, va="center", ha="right")
+            ax.text(x + 352, y + 10, "전주 대비", fontsize=9.5, color=INK2, va="center", ha="right")
+        y += 24
         ax.plot([32, 768], [y, y], color=GRID, lw=1)
+        for i, b in enumerate(z["bosses"]):
+            x, cy = 32 + (i // rows) * 384, y + (i % rows) * STEP + STEP / 2
+            ax.add_patch(Circle((x + 6, cy), 4.5, color=GOOD if b["killed"] else WARN))
+            ax.text(x + 20, cy, b["name"], fontsize=11.5, color=INK, va="center")
+            if b["killed"]:
+                ax.text(x + 258, cy, _mmss(b["time"]), fontsize=11.5, color=INK, va="center", ha="right")
+                d = None if b["prev"] is None else b["time"] - b["prev"]
+                if d is None or abs(d) < 0.5:
+                    ax.text(x + 352, cy, "–" if d is None else "같음", fontsize=11, color=INK2, va="center", ha="right")
+                else:                                   # 빨라졌으면 초록 ▼, 느려졌으면 주황 ▲
+                    ax.text(x + 352, cy, ("▼ " if d < 0 else "▲ ") + _mmss(abs(d)), fontsize=11, va="center", ha="right",
+                            color="#0a8a1f" if d < 0 else "#b26a00")
+            else:
+                ax.text(x + 258, cy, f"미처치 · {b['best_left']:.0f}%", fontsize=10.5, color=INK2, va="center", ha="right")
+                ax.text(x + 352, cy, "–", fontsize=11, color=INK2, va="center", ha="right")
+        for r in range(1, rows + 1):
+            ax.plot([32, 768], [y + r * STEP, y + r * STEP], color=GRID, lw=1)
+        y += STEP * rows + 26
     fig.savefig(path, facecolor="#f9f9f9")
     plt.close(fig)
 
@@ -172,7 +219,7 @@ def post(ds: dict, cfg: dict) -> None:
     site = cfg["outputs"].get("site_url") or ""
     embed = {"title": f"{sm['week']} 레이드 요약", "fields": fields, "image": {"url": "attachment://summary.png"},
              "description": (f"[상세 대시보드 열기]({site})" if site else "")
-             + "\n지수 = 같은 전투·같은 역할의 중앙값을 100으로 둔 값"}
+             + "\n지수 = 같은 전투·같은 역할의 중앙값을 100으로 둔 값 (고정 인원만 대상)"}
     with open(img, "rb") as fh:
         r = requests.post(url, data={"payload_json": json.dumps({"embeds": [embed]}, ensure_ascii=False)},
                           files={"files[0]": ("summary.png", fh, "image/png")}, timeout=30)

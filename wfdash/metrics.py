@@ -1002,6 +1002,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     ko_names = {**ENCOUNTER_KO, **{int(k): str(v) for k, v in (cfg.get("encounter_names") or {}).items()}}
     EXTRA_ZONES.clear()
     EXTRA_ZONES.update(int(z) for z in (cfg.get("collect") or {}).get("zones") or [] if int(z) not in ZONE_ENCOUNTERS)
+    if demo:                                                # 데모 자료는 가짜 공격대 번호를 쓴다
+        EXTRA_ZONES.update(int((r["base"].get("zone") or {}).get("id") or 0) for r in raws)
     left_out: dict[str, int] = {}                           # 집계하지 않은 전투(던전 등) — 존 이름별 전투 수
     for raw in raws:
         base = raw["base"]
@@ -1914,7 +1916,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         "players": sorted(players.values(), key=lambda p: (0 if p["roster"] else 1 if p["bench"] else 2, ["tank", "healer", "dps"].index(p["role"]), p["name"])),
         "reports": reports_out, "fights": fights_out, "pf": pf_out, "deaths": deaths_out, "kicks": kicks_out,
         "rules": rules_out,
-        "rankings": {"guild": extras.get("guild") or {}, "players": allstars},
+        "rankings": {"guild": extras.get("guild") or {}, "guild_speed": extras.get("guild_speed") or {}, "players": allstars},
         "mech": mech_out,
         "plays": plays_out,
         "zone_bosses": zone_bosses,
