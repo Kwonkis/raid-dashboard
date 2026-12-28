@@ -174,6 +174,9 @@ def normalize_rules(raw: dict | None) -> dict:
                 "only_bosses": bool(r.get("only_bosses", False)),      # enemy_buff_hold: 넴드에게 걸린 것만 본다(쫄 제외)
                 # add_damage·heal_target: 로그의 영어 이름으로 대상을 지정한다(예: ["Wild Spirit"])
                 "target_names": [str(n).strip() for n in (r.get("target_names") or []) if str(n).strip()],
+                # 이름의 일부만 적어 고르기(정확한 영문 이름을 모를 때): 적 이름에 이 낱말이 들어 있으면 대상
+                "target_match": [str(n).strip().casefold() for n in (r.get("target_match") or []) if str(n).strip()],
+                "skip_first": float(r.get("skip_first_seconds") or 0),     # hit_count: 전투 시작 뒤 이 시간 안의 타격은 세지 않는다
                 # swap_target: 이 특성(로그의 영어 이름)은 보호막이 걸린 뒤 들어간 도트 틱도 공격으로 인정한다
                 "tick_specs": [str(c) for c in (r.get("tick_specs") or [])],
                 # move_after: 제자리였더라도 같은 디버프에 걸린 다른 사람과 이만큼(m) 이상 떨어져 있었으면 실수로 보지 않는다

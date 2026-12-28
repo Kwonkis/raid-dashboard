@@ -1141,16 +1141,19 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                         if e.get("abilityGameID") in rule["damage_ids"] and e.get("type") == "damage" \
                                 and e.get("targetID") in actors and (e.get("amount") or 0) + (e.get("absorbed") or 0) > 0 \
                                 and (roles.get(e["targetID"]) or ("dps",))[0] in rule["roles"]:
+                            if rule["skip_first"] and (e.get("timestamp") or 0) - f["startTime"] < rule["skip_first"] * 1000:
+                                continue                # 전투 초반(자리 잡는 동안)의 타격은 세지 않는다
                             prev = last_hit.get(e["targetID"])
                             last_hit[e["targetID"]] = e.get("timestamp") or 0
                             if rule["merge"] and prev is not None and (e.get("timestamp") or 0) - prev <= rule["merge"] * 1000:
                                 continue                # 같은 시전의 이어진 피해 기록
                             play(rule, "hit", e["targetID"], round(((e.get("timestamp") or 0) - f["startTime"]) / 1000.0, 1),
                                  "hit")
-                elif rule["type"] == "add_damage" and have_tg and mech_tg.get(fid) and rule["target_names"]:
+                elif rule["type"] == "add_damage" and have_tg and mech_tg.get(fid) and (rule["target_names"] or rule["target_match"]):
                     # 대상을 이름으로 지정한 경우: 그 적에게 준 피해만 센다. 그 적이 나오지 않은 트라이는 세지 않는다
                     want_n = {n.casefold() for n in rule["target_names"]}
-                    is_t = lambda t: str((npcs.get(t) or {}).get("name") or "").casefold() in want_n
+                    nm_of = lambda t: str((npcs.get(t) or {}).get("name") or "").casefold()
+                    is_t = lambda t: nm_of(t) in want_n or any(k in nm_of(t) for k in rule["target_match"])
                     add_by, all_by = {}, {}
                     for e in mech_tg[fid]:
                         if e.get("p") not in actors:
@@ -1509,7 +1512,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             merged = f" {r['merge']:g}초 안에 이어서 찍힌 피해 기록은 한 번으로 셉니다." if r["merge"] else ""
             r_out.update({"mistake": r["mistake"], "good": r["good"], **({"praise": r["praise"]} if r["good"] else {}),
                           "desc_bad": "실수 여부는 가리지 않고 맞은 횟수만 셉니다."
-                          + merged + (f" {'·'.join(skip)}는 세지 않습니다." if skip else ""),
+                          + merged + (f" {'·'.join(skip)}는 세지 않습니다." if skip else "")
+                          + (f" 전투 시작 뒤 {r['skip_first']:g}초 안의 타격은 세지 않습니다." if r["skip_first"] else ""),
                           "desc_good": f"{'·'.join(ROLE_KO[x] for x in r['roles'])}로 뛴 전투에서 맞은 횟수가 많은 순서입니다(대신 맞아 준 횟수)."
                           + merged if r["good"] else ""})
         elif r["type"] in ("tick_over", "enemy_buff_hold"):
@@ -1533,7 +1537,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
             r_out.update({"praise": r["praise"], "unit": "시전", "desc_good":
                           "이 네임드 전투에서 이 기술을 쓴 횟수입니다(전멸한 트라이 포함)."})
         elif r["type"] == "add_damage":
-            named = bool(r["target_names"])
+            named = bool(r["target_names"] or r["target_match"])
             noun = r["label"] if named else "쫄 딜"
             ex_specs = "·".join(BLAME_KO.get(x, x) for x in r["bottom_exclude_specs"])
             who_cmp = "·".join(ROLE_KO[x] for x in r["bottom_roles"] if x in ROLE_KO) \
@@ -1547,7 +1551,7 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                           + (" 근접 딜러는 전사·도적·고양 주술사·야성 드루이드·징벌 성기사로 봅니다." if r["bottom_exclude_melee"] else "")
                           if r["bottom"] else ""})
             r_out.update({"praise": r["praise"], "desc_good":
-                          (f"지정한 적({', '.join(r['target_names'])})에게 준 피해의 합계입니다. " if named else
+                          (f"지정한 적({', '.join(r['target_names'] + ['이름에 ' + repr(k) + ' 가 든 적' for k in r['target_match']])})에게 준 피해의 합계입니다. " if named else
                            "넴드가 아닌 적(쫄)에게 준 피해의 합계입니다. ")
                           + "소환수의 피해는 주인에게 합치고, 보호막에 흡수된 피해도 포함합니다. 전멸한 트라이도 합산합니다."
                           + (" 대상이 나오지 않은 트라이는 세지 않습니다." if named else "")
