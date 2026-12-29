@@ -49,6 +49,8 @@ jobs:
       deploy: ${{ steps.flag.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main       # 앞 실행을 기다렸다가 시작할 때도 항상 가장 최신 상태에서 시작한다(데이터 저장 충돌 방지)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
