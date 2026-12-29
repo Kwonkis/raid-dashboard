@@ -69,7 +69,7 @@ def main(argv: list[str]) -> None:
         ds = metrics.build_dataset(cfg, rules)
         metrics.write_csv(ds)
         print("웹페이지:", site.build_site(ds, cfg["outputs"]["site_dir"]))
-        unset = [r["label"] for g in rules.values() for r in g if not r["configured"]]
+        unset = [r["label"] for g in rules.values() for r in g if not r["configured"] and not r.get("off")]
         if unset:
             print("  ※ 주문 ID가 비어 있는 규칙:", ", ".join(unset))
         return ds

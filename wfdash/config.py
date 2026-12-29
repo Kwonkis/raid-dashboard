@@ -247,10 +247,13 @@ def normalize_rules(raw: dict | None) -> dict:
                 "encounter_id": int(r.get("encounter_id") or 0),
                 "category": r.get("category") or "",
                 "required": bool(r.get("required", group == "consumables")),
-                "configured": bool(ids) or bool(names) or source == "temp_enchant" or bool(enemy_buff_ids)
+                # disabled: true 인 규칙은 화면(실수·잘한 점 탭)과 점수에서 뺀다. 주문 ID 는 그대로 두므로 다시 수집하지 않는다
+                "off": bool(r.get("disabled")),
+                "configured": not r.get("disabled") and (
+                              bool(ids) or bool(names) or source == "temp_enchant" or bool(enemy_buff_ids)
                               or mtype in ("dispel_count", "add_damage", "interrupt_count")
                               or (mtype == "heal_target" and bool(r.get("target_names")))
-                              or (mtype in ("target_switch", "target_priority") and bool(r.get("priority_names"))),
+                              or (mtype in ("target_switch", "target_priority") and bool(r.get("priority_names")))),
                 "names": names,
                 "groups": groups,
                 "match": "all" if str(r.get("match") or "any").lower() == "all" else "any",
