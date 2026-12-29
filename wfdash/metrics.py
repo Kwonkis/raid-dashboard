@@ -1688,6 +1688,9 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                       "required": r["required"], "encounter_id": r["encounter_id"]} for r in rules[g]]
                  for g in rules}
     for r_out, r in zip(rules_out["mechanics"], rules["mechanics"]):      # 실수·잘한 점 탭에 보여 줄 기믹별 설명
+        # 개인별 판정 점수의 항목별 패턴(웹페이지가 계산에 쓴다)
+        r_out.update({k: r[k] for k in ("score_minus", "score_groups", "score_plus", "score_target",
+                                         "score_exclude_classes", "score_exclude_specs", "roles") if k in r})
         r_out["type"] = r["type"]
         r_out["top"] = r["top"]
         tol = f"{r['quick'] + r['tolerance']:g}"

@@ -88,6 +88,14 @@ SCORING_DEFAULT = {
     "mistake_dispeller": 0.3,                   # '본진에서 풀림'에서 해제한 사람으로 잡힌 1건을 몇 건으로 셀지(해제를 많이 할수록 불리해서 낮게)
     "shared": 0.1, "shared_cap": 1.5,           # 공동 귀책: 그 디버프·버프를 가장 적게 지운 귀책자만, 1건당 / 항목당 상한
     "min_tries_pct": 50,                        # 그 주 트라이의 이 비율(%) 이상 뛴 사람만 순위에 올린다
+    # 항목별 점수 패턴(2026-12-29)
+    "plus_average": 1,                          # 1 = 가점을 '대상 항목 평균 × plus_scale'로, 0 = 대상 항목 점수를 그대로 더함
+    "plus_scale": 10.0, "plus_min_items": 3,    # 평균에 곱하는 값 / 대상 항목이 이보다 적으면 공대 평균을 준다
+    "tank_adds": 1,                             # 1 = 쫄 딜 가점을 탱커끼리 따로 순위, 0 = 탱커는 쫄 딜 가점 대상이 아님
+    "bonus": 0.5, "bonus_cap": 2.0,             # 일부 직업만 할 수 있는 일(차단 등): 한 항목에 주는 점수 / 한 주 상한
+    "once": 0.3333, "twice": 0.6667,            # 실수 감점에 곱하는 값: 1회뿐일 때 / 2회일 때(3회 이상은 그대로)
+    "flat": 1.0, "flat_cap": 3.0,               # 정액 감점: 건당 / 항목당 상한
+    "rate_min": 2,                              # 성공률로 순위를 매길 때 필요한 최소 기회 수
     # 합계 점수가 이 값 이하이면 줄 색을 바꾸고 딱지를 붙인다(0 으로 두면 표시하지 않음)
     "warn_below": 50, "warn_label": "보완 필요",
     "alert_below": 20, "alert_label": "기준 미달",
@@ -222,6 +230,16 @@ def normalize_rules(raw: dict | None) -> dict:
                 "after_target": str(r.get("after_target") or "").strip(),
                 "after": float(r.get("after_seconds") or 10), "before": float(r.get("before_seconds", 2)),
                 "spell_labels": {int(k): str(v) for k, v in (r.get("spell_labels") or {}).items()},
+                # 개인별 판정 점수의 항목별 패턴(비워 두면 유형에 따른 기본값 — rules.yaml 의 scoring 설명 참고)
+                #  score_minus: count(횟수 비례) / median(중앙값 초과분만) / group_median(직군 중앙값 초과분만) / flat(정액) / rank(순위 그대로) / none
+                #  score_groups: group_median 의 직군 구분 — melee(근접 딜러와 그 외) / ranged(원거리 딜러·힐러와 그 외) / healer(힐러와 그 외)
+                #  score_plus: target(대상자끼리 순위) / bonus(순위 없이 보너스) / rate(성공률 순위) / rank(순위 그대로) / none
+                #  score_target: target 의 대상 역할, score_exclude_classes·score_exclude_specs: 가점 대상에서 뺄 직업·특성(로그의 영어 이름)
+                "score_minus": str(r.get("score_minus") or "").lower(), "score_groups": str(r.get("score_groups") or "").lower(),
+                "score_plus": str(r.get("score_plus") or "").lower(),
+                "score_target": [str(x).lower() for x in (r.get("score_target") or [])],
+                "score_exclude_classes": [str(c) for c in (r.get("score_exclude_classes") or [])],
+                "score_exclude_specs": [str(c) for c in (r.get("score_exclude_specs") or [])],
                 "key": str(r.get("key")),
                 "label": str(r.get("label") or r.get("key")),
                 "spell_ids": ids,
