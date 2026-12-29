@@ -50,6 +50,35 @@ def roster_and_zones() -> tuple[list[str], list[int]]:
     return sorted(names), sorted(zones)
 
 
+def zone_roles(wk: dict, overrides: dict | None = None) -> dict[str, dict[int, dict]]:
+    """{이름: {공격대: {"now": 역할, "all": {뛰어 본 역할들}}}} — now 는 그 공격대를 마지막으로 간 주에 더 많이 뛴 역할.
+    개인 올스타를 받을 때 딜 기준(dps)·치유 기준(hps)을 고르는 데 쓴다(collect._extras)."""
+    acc: dict = {}
+    for raw in load_raw():
+        base = raw["base"]
+        actors = {a["id"]: a["name"] for a in (base.get("masterData") or {}).get("actors") or []}
+        for f in base.get("fights") or []:
+            if not f.get("encounterID"):
+                continue
+            z = encounter_zone(f["encounterID"], base.get("zone") or {}, f.get("name"))[0]
+            tables = (raw.get("fights") or {}).get(str(f["id"])) or {}
+            if not z or not isinstance(tables, dict):
+                continue
+            week = week_of((base.get("startTime") or 0) + (f.get("startTime") or 0), wk)[0]
+            for aid, (role, _spec) in _roles(tables.get("pd")).items():
+                name = actors.get(aid)
+                if name:
+                    role = (overrides or {}).get(name) or role
+                    w = acc.setdefault(name, {}).setdefault(z, {}).setdefault(week, {})
+                    w[role] = w.get(role, 0) + 1
+    out: dict = {}
+    for name, zs in acc.items():
+        for z, weeks in zs.items():
+            last = weeks[max(weeks)]
+            out.setdefault(name, {})[z] = {"now": max(last, key=last.get), "all": {r for w in weeks.values() for r in w}}
+    return out
+
+
 def week_of(ms: float, wk: dict) -> tuple[str, str]:
     """주간 초기화 기준 주차. (정렬용 키, 표시 이름)"""
     tz = timezone(timedelta(hours=wk["utc_offset_hours"]))
@@ -1675,14 +1704,20 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
     rank_file = C.DATA_DIR / "rankings.json"
     extras = json.loads(rank_file.read_text(encoding="utf-8")) if rank_file.exists() else {}
     allstars = {}
+    alt = extras.get("players_alt") or {}
     for name, zs in (extras.get("players") or {}).items():
         for z, zr in zs.items():
+            # 딜 기준과 치유 기준을 모두 받은 사람(힐러와 다른 역할을 모두 뛴 사람)은 올스타 점수가 높은 쪽 기록을 쓴다
+            other = (alt.get(name) or {}).get(z)
+            top = lambda r: max([a.get("points") or 0 for a in (r or {}).get("allStars") or []] or [0])
+            if other and top(other) > top(zr):
+                zr = other
             stars = zr.get("allStars") or []
             if stars or zr.get("bestPerformanceAverage") is not None:
                 # 특성이 여럿이면 점수가 가장 높은 특성의 기록을 쓴다(와우로그 캐릭터 화면에 먼저 나오는 값)
                 s = max(stars, key=lambda a: a.get("points") or 0) if stars else {}
                 allstars.setdefault(name, {})[z] = {
-                    "spec": s.get("spec"),
+                    "spec": s.get("spec"), "metric": zr.get("metric"),
                     "points": s.get("points"), "rank": s.get("rank"), "region_rank": s.get("regionRank"),
                     "server_rank": s.get("serverRank"), "best_avg": zr.get("bestPerformanceAverage")}
 

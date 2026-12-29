@@ -864,6 +864,8 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
         stale = bool(hours) and not rk_old.get("pending") and time.time() - (rk_old.get("fetched_at") or 0) >= hours * 3600
         if stale:
             print(f"  순위·올스타를 받은 지 {hours:g}시간이 지나 다시 조회합니다")
+        if rk_old and "players_alt" not in rk_old and not rk_old.get("pending"):
+            stale = True                            # 치유 기준 기록을 받기 전의 파일 → 한 번 다시 받는다
         if fresh_data or pending or stale:   # 순위·올스타는 새 전투가 들어왔을 때, 받은 지 오래됐을 때 다시 조회 (규칙만 바뀐 경우는 건너뜀)
             _extras(wcl, cfg)
         # 길드 올스타(속도) 순위는 따로 받는다: 순위 파일을 새로 썼거나 아직 받은 적이 없을 때
@@ -881,9 +883,12 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
 
 def _extras(wcl: WCL, cfg: dict) -> None:
     """길드 순위·개인 올스타. 랭킹이 열리기 전에는 비어 있는 것이 정상."""
-    from .metrics import ZONE_ENCOUNTERS, roster_and_zones  # 순환 참조 방지
+    from .metrics import ZONE_ENCOUNTERS, roster_and_zones, zone_roles  # 순환 참조 방지
     from . import roster as R
     names, zone_ids = roster_and_zones()
+    # 개인 올스타는 딜 기준(dps)과 치유 기준(hps)이 따로다. 그 공격대에서 힐러로 뛴 적이 있는 사람은 치유 기준도 받는다(2026-12-29)
+    #  - 힐러로만 뛴 사람: 치유 기준만 / 힐러와 다른 역할을 모두 뛴 사람: 두 기준 모두(화면은 점수가 높은 쪽) / 그 밖: 딜 기준
+    roles = zone_roles(cfg.get("week") or {}, cfg.get("roster_overrides") or {})
     # 개인 올스타는 명단(본명단 + 예비)에 있는 사람만 조회한다. 로그에 한 번이라도 나온 전원을 조회하면
     # 시간당 사용량을 다 써 버려 다른 수집까지 막힌다. 명단이 없을 때만 전원을 조회한다
     ros = R.current(cfg)
@@ -892,7 +897,37 @@ def _extras(wcl: WCL, cfg: dict) -> None:
         names = [n for n in names if R.norm(n) in keep]
     zone_ids = [z for z in zone_ids if z in ZONE_ENCOUNTERS] or zone_ids     # 공격대만(던전 제외)
     print(f"  순위·올스타 조회: {len(names)}명 × 공격대 {len(zone_ids)}곳")
-    out = {"fetched_at": time.time(), "guild": {}, "players": {}, "errors": []}
+    out = {"fetched_at": time.time(), "guild": {}, "players": {}, "players_alt": {}, "errors": []}
+
+    def fetch_stars(z: int, group: list[str], metric: str | None, dest: str) -> bool:
+        """group 의 캐릭터 올스타를 metric 기준으로 받아 out[dest] 에 담는다. 사용량 부족 등으로 멈춰야 하면 False"""
+        for i in range(0, len(group), 10):
+            chunk = group[i:i + 10]
+
+            def ask(m):
+                arg = f", metric: {m}" if m else ""
+                parts = [
+                    f'c{j}: character(name:{json.dumps(n, ensure_ascii=False)}, serverSlug:"{cfg["guild"]["server_slug"]}", '
+                    f'serverRegion:"{cfg["guild"]["region"]}"){{ zoneRankings(zoneID:{z}{arg}) }}'
+                    for j, n in enumerate(chunk)]
+                data, errs = wcl.query("{ characterData{ %s } }" % "\n".join(parts), tolerate=True)
+                return (data or {}).get("characterData") or {}, errs
+            try:
+                cd, errs = ask(metric)
+                if metric and errs and not any(cd.values()):
+                    print(f"::warning::개인 올스타를 {metric} 기준으로 받지 못해 와우로그 기본값으로 받습니다: {errs[0].get('message')}")
+                    cd, errs = ask(None)                # 기준 지정이 통하지 않으면 예전처럼 와우로그 기본값으로 받는다
+            except WCLError as e:
+                out["errors"].append(str(e))
+                return False
+            for j, n in enumerate(chunk):
+                zr = (cd.get(f"c{j}") or {}).get("zoneRankings")
+                if isinstance(zr, dict) and not zr.get("error"):
+                    out[dest].setdefault(n, {})[str(z)] = zr
+            if errs:
+                out["errors"].append(str(errs[0].get("message")))
+        return True
+
     for z in zone_ids:
         q = """query($id:Int,$z:Int){ guildData{ guild(id:$id){ zoneRanking(zoneId:$z){
           progress{ worldRank{ number } regionRank{ number } serverRank{ number } } } } } }"""
@@ -905,24 +940,14 @@ def _extras(wcl: WCL, cfg: dict) -> None:
                 out["errors"].append(str(errs[0].get("message")))
         except WCLError as e:
             out["errors"].append(str(e))
-        for i in range(0, len(names), 10):
-            chunk = names[i:i + 10]
-            parts = [
-                f'c{j}: character(name:{json.dumps(n, ensure_ascii=False)}, serverSlug:"{cfg["guild"]["server_slug"]}", '
-                f'serverRegion:"{cfg["guild"]["region"]}"){{ zoneRankings(zoneID:{z}) }}'
-                for j, n in enumerate(chunk)]
-            try:
-                data, errs = wcl.query("{ characterData{ %s } }" % "\n".join(parts), tolerate=True)
-            except WCLError as e:
-                out["errors"].append(str(e))
-                break
-            cd = data.get("characterData") or {}
-            for j, n in enumerate(chunk):
-                zr = (cd.get(f"c{j}") or {}).get("zoneRankings")
-                if isinstance(zr, dict) and not zr.get("error"):
-                    out["players"].setdefault(n, {})[str(z)] = zr
-            if errs:
-                out["errors"].append(str(errs[0].get("message")))
+        played = lambda n: (roles.get(n) or {}).get(z) or {}
+        heal_only = [n for n in names if played(n).get("all") == {"healer"}]
+        both = [n for n in names if "healer" in (played(n).get("all") or ()) and n not in heal_only]
+        rest = [n for n in names if played(n) and n not in heal_only]
+        unknown = [n for n in names if not played(n)]       # 우리 로그로 이 공격대를 간 적이 없는 사람: 와우로그 기본값 그대로
+        # 사용량이 모자라 멈추면 이 공격대의 나머지 조회는 건너뛴다
+        (fetch_stars(z, rest, "dps", "players") and fetch_stars(z, heal_only, "hps", "players")
+         and fetch_stars(z, unknown, None, "players") and fetch_stars(z, both, "hps", "players_alt"))
     out["errors"] = sorted(set(out["errors"]))[:5]
     path = C.DATA_DIR / "rankings.json"
     if any("points remaining" in e.lower() for e in out["errors"]):
