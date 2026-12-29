@@ -764,6 +764,7 @@ mechanics:
     damage_ids: [1302989, 1305105]
     mistake: 맞음
     score_minus: median         # 거의 전원이 맞는 기술 — 대상자 중앙값보다 많이 맞은 횟수만 감점
+    disabled: true              # 2026-12-29: 실수에서 제외(모두 즉시 시전이라 피할 수 없음). 다시 쓰려면 이 줄만 지우면 됩니다
   - key: chillhowl_snowdrift
     label: 눈더미              # Snowdrift — 지속 피해로만 찍혀서, 밟고 있던 동안의 틱 수가 횟수로 나옵니다
     encounter_id: 3491
