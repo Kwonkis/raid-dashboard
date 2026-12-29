@@ -140,6 +140,18 @@ casts:
     specs_exclude: [Feral]
     roles: [healer, dps]
     compliance: true
+  # 기력 회복(Restore Energy, 9512) — 기력을 쓰는 도적과 야성 드루이드의 물약 사용으로 인정합니다(2026-12-29).
+  # 드루이드는 야성만 보도록 나머지 특성을 뺍니다. 마나 물약처럼 자원 기록(기력을 얻은 기록)과 시전 기록 중 큰 쪽을 셉니다
+  - key: energy_restore
+    label: 기력 회복
+    category: potion
+    source: resource
+    spell_ids:
+      - 9512      # 기력 회복
+    classes: [Rogue, Druid]
+    specs_exclude: [Balance, Restoration, Guardian]
+    roles: [dps]
+    compliance: true
   # category: defensive 인 항목은 '생존 수단'으로 묶입니다. 사용 횟수를 따지지 않고,
   # 죽은 전투에서 본인에게 해당하는 생존 수단을 한 번도 쓰지 않았는지만 봅니다(실수 탭 '생존 수단 없이 사망').
   # 주문 ID 는 '규칙 후보' 화면의 '공대원이 시전한 기술'에서 골라 적습니다.
