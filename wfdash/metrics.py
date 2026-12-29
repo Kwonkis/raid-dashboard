@@ -1679,8 +1679,10 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         for z, zr in zs.items():
             stars = zr.get("allStars") or []
             if stars or zr.get("bestPerformanceAverage") is not None:
-                s = stars[0] if stars else {}
+                # 특성이 여럿이면 점수가 가장 높은 특성의 기록을 쓴다(와우로그 캐릭터 화면에 먼저 나오는 값)
+                s = max(stars, key=lambda a: a.get("points") or 0) if stars else {}
                 allstars.setdefault(name, {})[z] = {
+                    "spec": s.get("spec"),
                     "points": s.get("points"), "rank": s.get("rank"), "region_rank": s.get("regionRank"),
                     "server_rank": s.get("serverRank"), "best_avg": zr.get("bestPerformanceAverage")}
 
@@ -1928,7 +1930,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
         "reports": reports_out, "fights": fights_out, "pf": pf_out, "deaths": deaths_out, "kicks": kicks_out,
         "rules": rules_out,
         "rankings": {"guild": extras.get("guild") or {}, "guild_speed": extras.get("guild_speed") or {},
-                     "speed_top": extras.get("speed_top") or {}, "speed_best": extras.get("speed_best") or {}, "players": allstars},
+                     "speed_top": extras.get("speed_top") or {}, "speed_best": extras.get("speed_best") or {}, "players": allstars,
+                     "fetched_at": extras.get("fetched_at")},
         "mech": mech_out,
         "plays": plays_out,
         "zone_bosses": zone_bosses,

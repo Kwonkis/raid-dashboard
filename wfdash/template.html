@@ -520,16 +520,18 @@ function viewRaid(){
   const pNow = weekParse(wk), pPrev = prev ? weekParse(prev) : () => null;
   const diffCell = (a, b) => a == null || b == null ? "–" : h("span", {class: a - b > 0.05 ? "up" : a - b < -0.05 ? "down" : ""}, (a - b > 0.05 ? "▲ +" : a - b < -0.05 ? "▼ " : "") + fmt1(a - b));
   const noPoints = starList.length && starList.every(x => x.points == null);
+  const rankAt = (() => { const t = (DS_ALL.rankings || {}).fetched_at; if (!t) return null; const d = new Date(t * 1000 + (DS_ALL.meta.utc_offset_hours ?? 9) * 3600e3);
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; })();
   root.append(card(`길드 순위와 올스타 — ${zone.name}`,
-    `${WL[wk] || ""} 로그(이 공격대를 마지막으로 간 주)에 참여한 인원만 표시. 올스타 점수·순위·최고 파스 평균은 와우로그의 캐릭터별 기록이라 다른 공대에서 올린 로그도 반영됩니다. 주차별 파스 평균은 우리 로그에서 그 주에 처치한 전투의 평균입니다` + (noPoints ? ". 이 공격대는 올스타 점수가 아직 집계되지 않아 최고 파스 평균만 표시합니다" : ""),
+    `${WL[wk] || ""} 로그(이 공격대를 마지막으로 간 주)에 참여한 인원만 표시. 올스타 점수·순위·최고 파스 평균은 와우로그의 캐릭터별 기록이라 다른 공대에서 올린 로그도 반영됩니다. 주차별 파스 평균은 우리 로그에서 그 주에 처치한 전투의 평균입니다. 올스타 점수와 순위는 그 캐릭터의 특성 가운데 점수가 가장 높은 특성의 값이고, 전체 순위는 같은 특성의 세계 순위, 서버 순위는 같은 서버 안 순위입니다` + (rankAt ? `. 와우로그에서 받은 시각: ${rankAt}(로그를 올린 뒤에도 값이 바뀌어 6시간마다 다시 받습니다)` : "") + (noPoints ? ". 이 공격대는 올스타 점수가 아직 집계되지 않아 최고 파스 평균만 표시합니다" : ""),
     gr || starList.length
       ? h("div", null,
           h("div", {class:"stats"}, [["세계", gr && gr.worldRank], ["지역", gr && gr.regionRank], ["서버", gr && gr.serverRank]]
             .map(([k, p]) => h("div", null, h("span", {class:"k"}, `길드 ${k} 순위`), h("span", {class:"v"}, rankNum(p))))),
           starList.length ? dataTable(
-            [{label:"캐릭터"},{label:"올스타 점수",cls:"num"},{label:"전체 순위",cls:"num"},{label:"서버 순위",cls:"num"},{label:"최고 파스 평균",cls:"num"},
+            [{label:"캐릭터"},{label:"특성"},{label:"올스타 점수",cls:"num"},{label:"전체 순위",cls:"num"},{label:"서버 순위",cls:"num"},{label:"최고 파스 평균",cls:"num"},
              {label:`${WL[wk] || "이 주"} 파스 평균`,cls:"num"},{label: prev ? `${WL[prev]} 파스 평균` : "지난주 파스 평균",cls:"num"},{label:"변화",cls:"num"}],
-            starList.map(x => ({cells:[x.name, fmt1(x.points), fmt(x.rank), fmt(x.server_rank), fmt1(x.best_avg), fmt1(pNow(x.name)), fmt1(pPrev(x.name)), diffCell(pNow(x.name), pPrev(x.name))]})))
+            starList.map(x => ({cells:[x.name, x.spec || "–", fmt1(x.points), fmt(x.rank), fmt(x.server_rank), fmt1(x.best_avg), fmt1(pNow(x.name)), fmt1(pPrev(x.name)), diffCell(pNow(x.name), pPrev(x.name))]})))
             : h("div", {class:"empty"}, "이 공격대의 올스타 기록이 아직 없습니다."))
       : h("div", {class:"empty"}, "와우로그에서 이 공격대의 랭킹이 아직 제공되지 않습니다. 열리면 수집 시 자동으로 채워집니다. 그동안은 '공대 내 지수'로 비교합니다.")));
 

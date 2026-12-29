@@ -164,6 +164,7 @@ def _slim_tables(t: dict) -> dict:
 
 WEAPON_SLOTS = (15, 16, 17)
 RANK_RETRY_SECONDS = 3 * 3600
+RANK_REFRESH_HOURS = 6        # 새 전투가 없어도 순위·올스타를 다시 받는 간격(와우로그 순위는 로그를 올린 뒤에도 계속 바뀐다). config.yaml 의 collect.rank_refresh_hours 로 바꿀 수 있고 0 이면 끈다
 
 
 POS_KEYS = ("timestamp", "fight", "sourceID", "x", "y", "resourceActor")     # 위치 기록은 필요한 값만 남긴다
@@ -858,7 +859,12 @@ def collect(cfg: dict, rules: dict, refresh: bool = False) -> list[str]:
         rk_old = json.loads(rk.read_text(encoding="utf-8")) if rk.exists() else {}
         # 사용량 부족으로 못 받은 순위는 3시간 간격으로만 다시 시도한다(30분마다 사용량을 다 쓰지 않도록)
         pending = rk_old.get("pending") and time.time() - (rk_old.get("tried_at") or 0) >= RANK_RETRY_SECONDS
-        if fresh_data or pending:   # 순위·올스타는 새 전투가 들어왔을 때만 다시 조회 (규칙만 바뀐 경우는 건너뜀)
+        # 받은 지 오래된 순위는 새 전투가 없어도 다시 받는다: 와우로그의 올스타 점수·순위는 로그를 올린 뒤에도 몇 시간~며칠에 걸쳐 바뀐다
+        hours = float((cfg.get("collect") or {}).get("rank_refresh_hours", RANK_REFRESH_HOURS) or 0)
+        stale = bool(hours) and not rk_old.get("pending") and time.time() - (rk_old.get("fetched_at") or 0) >= hours * 3600
+        if stale:
+            print(f"  순위·올스타를 받은 지 {hours:g}시간이 지나 다시 조회합니다")
+        if fresh_data or pending or stale:   # 순위·올스타는 새 전투가 들어왔을 때, 받은 지 오래됐을 때 다시 조회 (규칙만 바뀐 경우는 건너뜀)
             _extras(wcl, cfg)
         # 길드 올스타(속도) 순위는 따로 받는다: 순위 파일을 새로 썼거나 아직 받은 적이 없을 때
         rk_now = json.loads(rk.read_text(encoding="utf-8")) if rk.exists() else {}
