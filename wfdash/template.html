@@ -1147,13 +1147,27 @@ const STAR = {1:["gold","금별"], 2:["silver","은별"], 3:["bronze","동별"]}
 const starIcon = rank => STAR[rank] ? s("svg", {class:"star " + STAR[rank][0], width:18, height:18, viewBox:"0 0 24 24", role:"img", "aria-label":STAR[rank][1]},
   s("path", {d:"M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"})) : null;
 const CROWN_PARSE = 99;                            // 로그 칸에 왕관을 다는 파스 평균
+// 파티가 나뉜 공격대를 '전체'로 볼 때: 파티마다 따로 채점한 뒤(파티 화면과 같은 점수) 한 표로 합쳐 총점 순으로 세운다.
+//  한데 섞어 채점하면 택틱 순위가 두 파티 인원 전체에서 매겨져 파티 화면과 점수가 달라진다
+function partyScores(zEnc, wk, zid){
+  const P = PARTY[zid], groups = P && partySel(zid) === "all" ? (P.info[wk] || []) : [];
+  if (groups.length < 2) return raidScores(zEnc, wk, zid);
+  const keep = DS, parts = [];
+  try { groups.forEach((g, i) => { DS = partyView(zid, i + 1); const sc = raidScores(zEnc, wk, zid); if (sc && sc.rows.length) parts.push([i + 1, sc]); }); }
+  finally { DS = keep; }
+  if (!parts.length) return null;
+  const rows = parts.flatMap(([n, sc]) => sc.rows.map(x => ({...x, party: n, pRank: x.rank})));
+  rows.sort((a,b) => b.total - a.total || a.name.localeCompare(b.name));
+  rows.forEach((x,i) => { x.rank = i && Math.round(rows[i-1].total * 10) === Math.round(x.total * 10) ? rows[i-1].rank : i + 1; });
+  return {rows, W: parts[0][1].W, allTries: sum(parts.map(([, sc]) => sc.allTries)), hasRule: parts.some(([, sc]) => sc.hasRule), runs: parts.map(([, sc]) => sc.allTries), merged: parts.length};
+}
 function scoreCard(zone, wk, zEnc){
-  const sc = raidScores(zEnc, wk, zone.id);
+  const sc = partyScores(zEnc, wk, zone.id);
   if (!sc || !sc.rows.length) return null;
-  const {rows, W, allTries, hasRule, runs} = sc, tot = W.tactics + W.log + W.ready, cons = DS.rules.consumables;
+  const {rows, W, allTries, hasRule, runs, merged} = sc, tot = W.tactics + W.log + W.ready, cons = DS.rules.consumables;
   const title = `개인별 판정 점수 — ${zone.name} · ${WL[wk] || ""}`;
   const [btn, desc] = infoToggle(title, [
-    `${fmt(tot)}점 만점 = 택틱 준수 ${fmt(W.tactics)}점 + 로그 ${fmt(W.log)}점 + 준비도 ${fmt(W.ready)}점. 이 주 트라이 ${allTries}회${runs.length > 1 ? `(조 ${runs.length}개: ${runs.map(n => n + "회").join(" · ")})를 모두 합쳐 집계하고, 자기 조 트라이` : ""}의 ${fmt(W.min_tries_pct)}% 이상을 뛴 사람만 올립니다.${runs.length > 1 ? " 참여자가 절반 이상 겹치는 리포트는 같은 조로 봅니다." : ""} 큰 숫자가 점수이고, 그 아래 작은 글씨는 점수의 근거가 된 참고값입니다.`,
+    `${fmt(tot)}점 만점 = 택틱 준수 ${fmt(W.tactics)}점 + 로그 ${fmt(W.log)}점 + 준비도 ${fmt(W.ready)}점. 이 주 트라이 ${allTries}회${merged ? `(파티 ${runs.length}개: ${runs.map(n => n + "회").join(" · ")})를 파티마다 따로 채점해 한 표로 합쳤습니다 — 점수는 각 파티 화면과 같고, 순위만 합친 표의 총점 순입니다(택틱 순위는 자기 파티 안 순위). 자기 파티 트라이` : runs.length > 1 ? `(조 ${runs.length}개: ${runs.map(n => n + "회").join(" · ")})를 모두 합쳐 집계하고, 자기 조 트라이` : ""}의 ${fmt(W.min_tries_pct)}% 이상을 뛴 사람만 올립니다.${runs.length > 1 ? " 참여자가 절반 이상 겹치는 리포트는 같은 " + (merged ? "파티" : "조") + "로 봅니다." : ""} 큰 숫자가 점수이고, 그 아래 작은 글씨는 점수의 근거가 된 참고값입니다.`,
     `택틱: 가점에서 감점을 뺀 값이 큰 순서로 줄을 세워 1위 ${fmt(W.tactics)}점, 2위 ${fmt1(W.tactics - W.rank_step)}점, 3위 ${fmt1(W.tactics - 2 * W.rank_step)}점처럼 한 순위마다 ${W.rank_step}점씩 낮춥니다.`,
     `가점: 잘한 점 항목마다 대상자를 정해 그 안에서만 순위를 매기고, 1위 쪽 ${W.item_top}점에서 꼴찌 쪽 0점까지 고르게 나눕니다. 쫄 딜·쿨기는 딜러끼리(쫄 딜은 탱커끼리 따로), 해제·치유는 힐러끼리, 이동·제거는 ${fmt(W.rate_min)}회 이상 걸린 사람끼리 성공률로 봅니다. ${W.plus_average ? `가점은 본인이 대상인 항목들의 평균 × ${fmt(W.plus_scale)}이라 대상 항목이 적은 직업이 불리하지 않습니다(대상 항목이 ${fmt(W.plus_min_items)}개 미만이면 공대 평균).` : "가점은 대상 항목의 점수를 모두 더합니다."} 차단처럼 일부 직업만 할 수 있는 일과 힐러가 아닌 사람의 해제는 순위 없이 한 항목에 +${W.bonus}점(최대 +${W.bonus_cap}점)입니다.`,
     `감점: 실수 항목마다 많이 한 순서로 −${W.item_top}점에서 한 순위마다 ${W.item_step}점씩 줄여 매기되, 1회뿐이면 ⅓, 2회면 ⅔만 적용합니다. 거의 모두가 맞는 기술과 자리 때문에 한 직군이 더 맞는 기술은 (같은 직군의) 중앙값보다 많이 맞은 횟수만 셉니다. 직업 전용 임무 누락·사망 같은 드문 일은 건당 −${W.flat}점(항목당 최대 −${W.flat_cap}점)입니다.`,
@@ -1169,16 +1183,16 @@ function scoreCard(zone, wk, zEnc){
       : x.neutral ? `가점 +${fmt2(x.plus)} = 공대 평균 ${fmt2(x.plusAvg)}점 × ${fmt(W.plus_scale)}${bon} (대상 항목이 ${x.nItems}개뿐이라 공대 평균 적용)`
       : `가점 +${fmt2(x.plus)} = 대상 ${x.nItems}개 항목 평균 ${fmt2(x.plusAvg)}점 × ${fmt(W.plus_scale)}${bon}`;
     const zeros = hasRule ? x.items.filter(i => !(i[0] > 0)).length : 0;
-    const tactTip = hasRule ? [`택틱 ${fmt1(x.sTact)}점 — 공대 ${x.tRank}위`, plusLine, `감점 −${fmt2(x.minus)} (${x.minusIn.length}개 항목)`,
+    const tactTip = hasRule ? [`택틱 ${fmt1(x.sTact)}점 — ${x.party ? x.party + "파티" : "공대"} ${x.tRank}위`, plusLine, `감점 −${fmt2(x.minus)} (${x.minusIn.length}개 항목)`,
       ...(x.plusIn.length ? ["점수가 높은 항목", ...top(x.plusIn, "+")] : []), ...(zeros ? [`대상인데 0점인 항목 ${zeros}개`] : []), ...(x.minusIn.length ? ["감점이 큰 항목", ...top(x.minusIn, "−")] : [])] : null;
     const readyTip = [`준비도 ${fmt1(x.sReady)} / ${fmt(W.ready)}`, ...cons.map(c => { const a = x.cons[c.key]; return `${c.label} ${a && a[1] ? a[0] + "/" + a[1] : "해당 없음"}`; })];
     // 합계가 낮은 줄: 색과 딱지로 함께 알린다(색만으로 구분하지 않는다)
     const lv = W.alert_below > 0 && x.total <= W.alert_below ? "alert" : W.warn_below > 0 && x.total <= W.warn_below ? "warn" : null;
     return {cls: lv || (x.rank <= 3 ? "top" : null), cells:[
       h("span", {class:"rkc"}, starIcon(x.rank), fmt(x.rank)),
-      h("div", {class:"sc who"}, h("span", null, whoCell(x.name)), h("small", {class:"ref"}, `참여 ${x.tries}/${x.base} 트라이`)),
+      h("div", {class:"sc who"}, h("span", null, whoCell(x.name)), h("small", {class:"ref"}, `${x.party ? `${x.party}파티 ${x.pRank}위 · ` : ""}참여 ${x.tries}/${x.base} 트라이`)),
       h("span", {class:"tot"}, lv ? h("span", {class:"flag " + lv}, lv === "alert" ? W.alert_label : W.warn_label) : null, h("b", {class:"total"}, fmt1(x.total))),
-      hasRule ? tip(h("div", {class:"sc", tabindex:0}, h("b", {class:"val"}, x.minusIn.length ? null : crownIcon("B", "실수 감점 0점"), fmt1(x.sTact)), h("small", {class:"ref"}, `잘한 점 +${fmt1(x.plus)} · 실수 −${fmt1(x.minus)} · ${x.tRank}위`)), tactTip) : cell("–", "기믹 규칙 없음"),
+      hasRule ? tip(h("div", {class:"sc", tabindex:0}, h("b", {class:"val"}, x.minusIn.length ? null : crownIcon("B", "실수 감점 0점"), fmt1(x.sTact)), h("small", {class:"ref"}, `잘한 점 +${fmt1(x.plus)} · 실수 −${fmt1(x.minus)} · ${x.party ? x.party + "파티 " : ""}${x.tRank}위`)), tactTip) : cell("–", "기믹 규칙 없음"),
       h("div", {class:"sc"}, h("b", {class:"val"}, x.parse != null && x.parse >= CROWN_PARSE ? crownIcon("R", `파스 평균 ${CROWN_PARSE}점 이상`) : null, fmt1(x.sLog)), h("small", {class:"ref"}, x.parse == null ? "파스 기록 없음" : `파스 평균 ${fmt1(x.parse)}`)),
       tip(h("div", {class:"sc", tabindex:0}, h("b", {class:"val"}, x.ready != null && x.ready >= 0.9999 ? crownIcon("G", "준비도 충족률 100%") : null, fmt1(x.sReady)), h("small", {class:"ref"}, x.ready == null ? "판정 항목 없음" : `충족률 ${Math.round(x.ready * 100)}%`)), readyTip)]};
   });
