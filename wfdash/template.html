@@ -176,6 +176,15 @@ footer{color:var(--ink2);font-size:12px;margin-top:20px}
 .star path{stroke-width:1;stroke-linejoin:round}
 .star.gold path{fill:#f0c24a;stroke:#b8860b} .star.silver path{fill:#cfd4dc;stroke:#8b93a1} .star.bronze path{fill:#cd8b55;stroke:#8a5a2e}
 .up{color:var(--good)} .down{color:var(--crit)}
+.ico{display:inline-flex;vertical-align:-4px;margin-left:4px;line-height:0}
+.ico svg{filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
+.sc b.val{display:inline-flex;align-items:center}
+.sc b.val .ico{margin:0 5px 0 0}
+.flag.again{color:var(--warn-ink);background:var(--warn-bg);margin-left:6px;font-size:11px;padding:1px 6px}
+.rkp{display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px;line-height:1.15}
+.rkp small{font-size:11px;color:var(--ink2);white-space:nowrap;font-weight:400}
+.rkp small.pu{color:var(--good)} .rkp small.pd{color:var(--warn)}
+.legend .ico{margin:0 3px 0 0}
 </style>
 </head>
 <body>
@@ -776,9 +785,12 @@ function viewCheck(){
       return h("span", {class:"cls"}, "· " + (parts.length ? parts.join(" · ") : "없음")); };
     const cc = c => { const v = rows.map(r => r.cons[c.key]).filter(x => x !== undefined); if (!v.length) return ""; if (v.every(x => x === null)) return icon("na"); const k = v.filter(x => x !== null); return [frac(k.filter(Boolean).length, k.length), cavg(c)]; };
     const uc = c => { const v = rows.map(r => r.uses[c.key]).filter(x => x !== undefined); if (!v.length) return ""; if (v.every(x => x === null)) return icon("na"); return frac(v.filter(x => x > 0).length, v.length); };
-    body.push({cells:[nameCell(p), fmt(rows.length), fmt(rows.filter(r => r.kill).length), ...cons.map(cc), ...casts.map(uc)]});
+    // 판정된 준비도 항목을 한 번도 놓치지 않은 사람(충족률 100%)에게 황금별
+    const judgedCons = cons.map(c => rows.map(r => r.cons[c.key]).filter(x => x != null)).filter(v => v.length), nc = nameCell(p);
+    if (judgedCons.length && judgedCons.every(v => v.every(Boolean))) nc.append(goldStar("준비도 충족률 100%"));
+    body.push({cells:[nc, fmt(rows.length), fmt(rows.filter(r => r.kill).length), ...cons.map(cc), ...casts.map(uc)]});
   }
-  const note = `(처치) 항목은 처치한 전투만 판정하며, 충족 횟수 뒤의 숫자는 그 전투들에서 걸려 있던 평균 개수입니다. 전투 ${th.min_fight_seconds}초 이상 트라이만 집계. ✓ 전부 충족 · ! 80% 이상 · ✗ 80% 미만 · – 규칙 미설정`;
+  const note = `(처치) 항목은 처치한 전투만 판정하며, 충족 횟수 뒤의 숫자는 그 전투들에서 걸려 있던 평균 개수입니다. 전투 ${th.min_fight_seconds}초 이상 트라이만 집계. ✓ 전부 충족 · ! 80% 이상 · ✗ 80% 미만 · – 규칙 미설정. 이름 옆 황금별은 준비도 항목 충족률 100%입니다`;
   return h("div", {class:"grid"}, seg, pseg, card("준비도 — " + (zone ? zone.name + " · " : "") + (wk === "all" ? "전체 기간" : WL[wk]), note, rosterNote(), body.length ? dataTable(head, body) : h("div", {class:"empty"}, "해당 기간 기록이 없습니다.")));
 }
 
@@ -1105,9 +1117,36 @@ function raidScores(zEnc, wk, zid){
   rows.forEach((x,i) => { x.rank = i && Math.round(rows[i-1].total * 10) === Math.round(x.total * 10) ? rows[i-1].rank : i + 1; });
   return {rows, W, allTries, hasRule, runs};
 }
+// 왕관·황금별 아이콘: 색과 입체감은 그러데이션으로 낸다. 색 정의(defs)는 문서에 한 번만 넣고 아이콘마다 참조한다
+document.body.insertAdjacentHTML("afterbegin", `<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <linearGradient id="gCrown" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2a8"/><stop offset=".45" stop-color="#f6c63c"/><stop offset="1" stop-color="#c98a0c"/></linearGradient>
+  <linearGradient id="gBand" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5bd30"/><stop offset="1" stop-color="#a66a00"/></linearGradient>
+  <radialGradient id="gBall" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fffbe0"/><stop offset=".5" stop-color="#f7cc4a"/><stop offset="1" stop-color="#b97a06"/></radialGradient>
+  <radialGradient id="gGemG" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#d3ffe6"/><stop offset=".45" stop-color="#2fc66f"/><stop offset="1" stop-color="#0a6b34"/></radialGradient>
+  <radialGradient id="gGemB" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#dcefff"/><stop offset=".45" stop-color="#3f8cff"/><stop offset="1" stop-color="#1740b8"/></radialGradient>
+  <radialGradient id="gGemR" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#ffe0ea"/><stop offset=".45" stop-color="#f0528a"/><stop offset="1" stop-color="#a3124d"/></radialGradient>
+  <linearGradient id="gStarL" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffbe0"/><stop offset="1" stop-color="#f9d04e"/></linearGradient>
+  <linearGradient id="gStarD" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#eeb022"/><stop offset="1" stop-color="#bd7c06"/></linearGradient>
+</defs></svg>`);
+function svgIcon(html, label){ const e = document.createElement("span"); e.className = "ico"; e.setAttribute("role", "img"); e.setAttribute("aria-label", label); e.title = label; e.innerHTML = html; return e; }
+// 왕관: gem 은 가운데 보석 색 — G(초록: 준비도) / B(파랑: 택틱) / R(분홍: 로그)
+const crownIcon = (gem, label, size = 20) => svgIcon(`<svg width="${size}" height="${size}" viewBox="0 0 24 24"><ellipse cx="12" cy="21.7" rx="7.6" ry="1.1" fill="rgba(0,0,0,.22)"/>
+  <path d="M3.2 8.4 7.6 12.6 12 5.4l4.4 7.2 4.4-4.2-1.7 9.2H4.9z" fill="url(#gCrown)" stroke="#8f6200" stroke-width=".9" stroke-linejoin="round"/>
+  <path d="M5.3 11.4 7.5 13.5 11.9 6.6" fill="none" stroke="#fffbe6" stroke-width=".9" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>
+  <rect x="4.5" y="17" width="15" height="3.3" rx="1.1" fill="url(#gBand)" stroke="#8f6200" stroke-width=".9"/>
+  <circle cx="3.2" cy="7.9" r="1.55" fill="url(#gBall)" stroke="#8f6200" stroke-width=".7"/><circle cx="12" cy="4.6" r="1.8" fill="url(#gBall)" stroke="#8f6200" stroke-width=".7"/><circle cx="20.8" cy="7.9" r="1.55" fill="url(#gBall)" stroke="#8f6200" stroke-width=".7"/>
+  <circle cx="12" cy="13.2" r="2.2" fill="url(#gGem${gem})" stroke="#5b3d00" stroke-width=".6"/><circle cx="11.25" cy="12.45" r=".65" fill="#fff" opacity=".9"/>
+  <circle cx="8" cy="18.65" r=".85" fill="url(#gGem${gem})"/><circle cx="16" cy="18.65" r=".85" fill="url(#gGem${gem})"/><circle cx="12" cy="18.65" r=".85" fill="#fff6c8"/></svg>`, label);
+// 황금별: 꼭짓점마다 밝은 면과 어두운 면을 번갈아 칠해 입체로 보이게 한다
+const goldStar = (label, size = 19) => { const c = [12, 12.7], pt = (r, deg) => [c[0] + r * Math.cos(deg * Math.PI / 180), c[1] + r * Math.sin(deg * Math.PI / 180)].map(v => v.toFixed(2)).join(" ");
+  const out = [...Array(5)].map((_, k) => pt(10.3, -90 + 72 * k)), inn = [...Array(5)].map((_, k) => pt(4.5, -54 + 72 * k)), ctr = c.join(" ");
+  const faces = out.map((o, k) => `<path d="M${ctr}L${inn[(k + 4) % 5]}L${o}z" fill="url(#gStarL)"/><path d="M${ctr}L${o}L${inn[k]}z" fill="url(#gStarD)"/>`).join("");
+  return svgIcon(`<svg width="${size}" height="${size}" viewBox="0 0 24 24"><ellipse cx="12" cy="22.3" rx="6.5" ry="1" fill="rgba(0,0,0,.2)"/>${faces}
+  <path d="M${out.map((o, k) => o + "L" + inn[k]).join("L")}z" fill="none" stroke="#96650a" stroke-width=".8" stroke-linejoin="round"/></svg>`, label); };
 const STAR = {1:["gold","금별"], 2:["silver","은별"], 3:["bronze","동별"]};
 const starIcon = rank => STAR[rank] ? s("svg", {class:"star " + STAR[rank][0], width:18, height:18, viewBox:"0 0 24 24", role:"img", "aria-label":STAR[rank][1]},
   s("path", {d:"M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"})) : null;
+const CROWN_PARSE = 99;                            // 로그 칸에 왕관을 다는 파스 평균
 function scoreCard(zone, wk, zEnc){
   const sc = raidScores(zEnc, wk, zone.id);
   if (!sc || !sc.rows.length) return null;
@@ -1139,16 +1178,71 @@ function scoreCard(zone, wk, zEnc){
       h("span", {class:"rkc"}, starIcon(x.rank), fmt(x.rank)),
       h("div", {class:"sc who"}, h("span", null, whoCell(x.name)), h("small", {class:"ref"}, `참여 ${x.tries}/${x.base} 트라이`)),
       h("span", {class:"tot"}, lv ? h("span", {class:"flag " + lv}, lv === "alert" ? W.alert_label : W.warn_label) : null, h("b", {class:"total"}, fmt1(x.total))),
-      hasRule ? tip(h("div", {class:"sc", tabindex:0}, h("b", null, fmt1(x.sTact)), h("small", {class:"ref"}, `잘한 점 +${fmt1(x.plus)} · 실수 −${fmt1(x.minus)} · ${x.tRank}위`)), tactTip) : cell("–", "기믹 규칙 없음"),
-      cell(fmt1(x.sLog), x.parse == null ? "파스 기록 없음" : `파스 평균 ${fmt1(x.parse)}`),
-      tip(h("div", {class:"sc", tabindex:0}, h("b", null, fmt1(x.sReady)), h("small", {class:"ref"}, x.ready == null ? "판정 항목 없음" : `충족률 ${Math.round(x.ready * 100)}%`)), readyTip)]};
+      hasRule ? tip(h("div", {class:"sc", tabindex:0}, h("b", {class:"val"}, x.minusIn.length ? null : crownIcon("B", "실수 감점 0점"), fmt1(x.sTact)), h("small", {class:"ref"}, `잘한 점 +${fmt1(x.plus)} · 실수 −${fmt1(x.minus)} · ${x.tRank}위`)), tactTip) : cell("–", "기믹 규칙 없음"),
+      h("div", {class:"sc"}, h("b", {class:"val"}, x.parse != null && x.parse >= CROWN_PARSE ? crownIcon("R", `파스 평균 ${CROWN_PARSE}점 이상`) : null, fmt1(x.sLog)), h("small", {class:"ref"}, x.parse == null ? "파스 기록 없음" : `파스 평균 ${fmt1(x.parse)}`)),
+      tip(h("div", {class:"sc", tabindex:0}, h("b", {class:"val"}, x.ready != null && x.ready >= 0.9999 ? crownIcon("G", "준비도 충족률 100%") : null, fmt1(x.sReady)), h("small", {class:"ref"}, x.ready == null ? "판정 항목 없음" : `충족률 ${Math.round(x.ready * 100)}%`)), readyTip)]};
   });
   return h("section", {class:"card intro score"}, h("div", {class:"ihead"}, h("h2", null, title), btn), desc,
     dataTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:`점수 (${fmt(tot)})`,cls:"num"},{label:`택틱 (${fmt(W.tactics)})`,cls:"num"},{label:`로그 (${fmt(W.log)})`,cls:"num"},{label:`준비도 (${fmt(W.ready)})`,cls:"num"}], body),
-    W.warn_below > 0 || W.alert_below > 0 ? h("p", {class:"legend"},
+    h("p", {class:"legend"},
+      hasRule ? h("span", null, crownIcon("B", "실수 감점 0점", 17), "실수 감점 0점") : null,
+      h("span", null, crownIcon("R", `파스 평균 ${CROWN_PARSE}점 이상`, 17), `파스 평균 ${CROWN_PARSE}점 이상`),
+      h("span", null, crownIcon("G", "준비도 충족률 100%", 17), "준비도 충족률 100%"),
       W.warn_below > 0 ? h("span", null, h("span", {class:"flag warn"}, W.warn_label), ` ${fmt(W.warn_below)}점 이하`) : null,
-      W.alert_below > 0 ? h("span", null, h("span", {class:"flag alert"}, W.alert_label), ` ${fmt(W.alert_below)}점 이하`) : null) : null);
+      W.alert_below > 0 ? h("span", null, h("span", {class:"flag alert"}, W.alert_label), ` ${fmt(W.alert_below)}점 이하`) : null));
 }
+// 실수·잘한 점 탭에서 고른 주의 '전주': 그 공격대를 그 전에 마지막으로 간 주와 그 주의 기록.
+//  파티를 나눠 보고 있고 전주에도 파티가 나뉘었으면 전주 기록을 파티별로 따로 본다(순위를 같은 크기의 무리끼리 견주기 위해). '전체 기간'을 보고 있으면 없다
+function prevWeekData(zid){
+  const wk = state.week;
+  if (wk === "all") return null;
+  const encs = new Set(DS_ALL.encounters.filter(e => zoneOf(e) === zid).map(e => e.id));
+  const wks = WEEKS.map(w => w.key).filter(k => k < wk && DS_ALL.fights.some(f => f.week === k && encs.has(f.enc)));
+  if (!wks.length) return null;
+  const prev = wks[wks.length - 1], P = PARTY[zid];
+  const views = partySel(zid) !== "all" && P && (P.info[prev] || []).length > 1 ? P.info[prev].map((g, i) => partyView(zid, i + 1)) : [DS_ALL];
+  return {week: prev, sets: views.map(v => ({plays: (v.plays || []).filter(m => m.week === prev), mech: (v.mech || []).filter(m => m.week === prev)}))};
+}
+// 딜 낮은 순위(쫄 딜 등): 비교 대상(all)과 아래쪽 순위(rowsB)
+function bottomRows(r, mine, PL){
+  const g = {};
+  // 그 전투에서의 역할(m.role)과 화면에 표시되는 역할이 모두 비교 대상일 때만 센다 — 그 전투에서 힐·탱을 한 딜러는 빠진다
+  for (const m of mine){ if (m.verdict !== "adds" || !r.bottom_roles.includes((PL[m.name] || {}).role) || (m.role && !r.bottom_roles.includes(m.role))
+      || (r.bottom_exclude_melee && (m.melee == null ? isMelee(PL[m.name]) : m.melee))
+      || (r.bottom_exclude_specs || []).includes(m.spec || (PL[m.name] || {}).spec)) continue;
+    const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0, trapped:0}); x.n += m.n; x.total += m.total; x.fights++; x.trapped += m.trapped || 0; }
+  const all = Object.values(g).map(x => ({...x, avg: x.n / x.fights})).sort((a,b) => a.avg - b.avg || a.name.localeCompare(b.name));
+  all.forEach((x,i) => { x.rank = i && all[i-1].avg === x.avg ? all[i-1].rank : i + 1; });
+  return {all, rowsB: all.filter(x => x.rank <= bottomCut(r, all.length))};
+}
+// 실수 항목 하나(네임드 enc, 규칙 r)에서 실수한 사람들 — 실수 탭의 표에 이름이 오르는 기준과 같다
+function badNames(enc, r, set, PL){
+  const out = new Set();
+  if (!IND_TYPES.includes(r.type)){               // 폭발·해제 기믹: 원인으로 지목된 사람
+    for (const m of set.mech) if (m.enc === enc && m.key === r.key && !m.ok) for (const c of m.culprits || []) out.add(c.name);
+    return out;
+  }
+  const mine = set.plays.filter(m => m.enc === enc && m.key === r.key);
+  if (r.type === "add_damage"){ for (const x of bottomRows(r, mine, PL).rowsB) out.add(x.name); return out; }
+  const V = {move_after:"still", swap_target:"late", cooldown_use:"early", cast_missing:"missing", fixate_touch:"touch", target_switch:"late", ally_target:"late", debuff_splash:"splash", hits_per_cast:"multi"};
+  if (r.type === "tick_over" || r.type === "enemy_buff_hold") return out;   // 공동 귀책은 누구 실수인지 가릴 근거가 약해 딱지를 달지 않는다
+  for (const m of mine){
+    if (!m.name) continue;
+    if (r.type === "target_priority" ? m.bad > 0 : V[r.type] ? m.verdict === V[r.type] : true) out.add(m.name);   // 맞은 횟수·사망은 기록 하나가 한 건
+  }
+  return out;
+}
+// 잘한 점 항목 하나의 전주 순위 {이름: 순위}. 이번 주 표와 같은 기준(goodValues)으로 매긴다
+function prevGoodRanks(enc, r, prev){
+  const out = {};
+  for (const set of prev.sets){
+    const list = Object.entries(goodValues(r, set.plays.filter(m => m.enc === enc && m.key === r.key))).filter(([, v]) => v > 0).sort((a,b) => b[1] - a[1]);
+    let rk = 0;
+    list.forEach(([n, v], i) => { if (!i || v !== list[i-1][1]) rk = i + 1; if (out[n] == null) out[n] = rk; });
+  }
+  return out;
+}
+const prevTag = (rank, p) => p == null ? h("small", null, "전주 기록 없음") : h("small", {class: p > rank ? "pu" : p < rank ? "pd" : null}, `${p > rank ? "▲ " : p < rank ? "▼ " : ""}전주 ${p}위`);
 function viewMiss(){
   const wk = state.week, inW = r => wk === "all" || r.week === wk, th = DS.meta.thresholds;
   const root = h("div", {class:"grid"});
@@ -1161,6 +1255,10 @@ function viewMiss(){
   const when = fightRefs(), NONE = "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음).", CLEAN = "이 기간에 확인된 실수가 없습니다.";
   const PL = Object.fromEntries(DS.players.map(p => [p.name, p]));
   const START = Object.fromEntries(DS.fights.map(f => [f.report+"#"+f.fight, f.start]));
+  // 전주에도 같은 항목에서 실수한 사람에게 '전주에도 실수' 딱지를 단다
+  const prev = prevWeekData(zid), PL_ALL = Object.fromEntries(DS_ALL.players.map(p => [p.name, p]));
+  const againOf = (enc, r) => prev ? new Set(prev.sets.flatMap(st => [...badNames(enc, r, st, PL_ALL)])) : null;
+  const whoAgain = (again, n) => again && again.has(n) ? [...whoCell(n), h("span", {class:"flag again", title:`${WL[prev.week]}에도 이 항목에서 실수`}, "전주에도 실수")] : whoCell(n);
   const KIND = {move_after:"이동", swap_target:"대상 전환", cooldown_use:"쿨기", cast_missing:"미시전", death_by:"사망", hit_count:"맞은 횟수", fixate_touch:"닿음", target_switch:"대상 전환", target_priority:"딜 순서", ally_target:"대상 딜", debuff_splash:"폭발", hits_per_cast:"시전당"};
 
   const boxes = [], counts = [], noRule = [], noFight = [];
@@ -1174,7 +1272,7 @@ function viewMiss(){
 
     // 1) 폭발·해제 기믹(안 빠짐, 본진에서 풀림): 항목마다 카드 하나, 그 안에 그 항목의 표
     for (const r of rules){
-      const mine = inc.filter(m => m.key === r.key), b = mine.filter(m => !m.ok);
+      const mine = inc.filter(m => m.key === r.key), b = mine.filter(m => !m.ok), again = againOf(e.id, r);
       const u = r.unit || "폭발", cn = r.count || "휘말린 인원", body = [];
       const known = b.filter(m => m.culprits.length), unknown = b.filter(m => !m.culprits.length);
       tally.miss += b.length;
@@ -1185,7 +1283,7 @@ function viewMiss(){
         for (const m of known) for (const c of m.culprits){ const k = c.name + "|" + c.what; (g[k] = g[k] || {name:c.name, what:c.what, basis:new Set(), list:[], n:0}); g[k].basis.add(m.basis); g[k].list.push({m, n:c.n}); g[k].n += c.n; }
         const rows = Object.values(g).sort((a,b) => b.n - a.n || b.list.length - a.list.length || tierRank(a.name) - tierRank(b.name) || a.name.localeCompare(b.name));
         body.push(foldTable([{label:"캐릭터"},{label:"실수"},{label:"횟수",cls:"num"},{label:cn,cls:"num"},{label:"근거"},{label:`발생 (트라이 · 시각 · ${cn})`,cls:"txt"}],
-          rows.map(x => ({cells:[whoCell(x.name), x.what, fmt(x.list.length), fmt(x.n) + "명", [...x.basis].join(", "),
+          rows.map(x => ({cells:[whoAgain(again, x.name), x.what, fmt(x.list.length), fmt(x.n) + "명", [...x.basis].join(", "),
             foldSpans(x.list.map(({m, n}) => h("span", {style:{marginRight:"12px", whiteSpace:"nowrap"}}, tip(when(m), m.tip || [`대상 외 ${m.outsiders.length}명 피해`, `대상: ${m.holders.join(", ")}`]), `${n}명`)))]}))));
       }
       if (unknown.length){
@@ -1200,21 +1298,13 @@ function viewMiss(){
 
     // 2) 개인 단위 항목: 항목마다 카드 하나
     for (const r of ind){
-      const mine = plays.filter(m => m.enc === e.id && m.key === r.key);
+      const mine = plays.filter(m => m.enc === e.id && m.key === r.key), again = againOf(e.id, r);
       const title = `${r.label} ${r.mistake || ""}`.trim() + (r.unverified ? " (검증 전)" : "");
       if (r.type === "add_damage"){                 // 딜 낮은 순위: 지정한 역할끼리, 트라이당 평균으로
-        const g = {};
-        // 그 전투에서의 역할(m.role)과 화면에 표시되는 역할이 모두 비교 대상일 때만 센다 — 그 전투에서 힐·탱을 한 딜러는 빠진다
-        for (const m of mine){ if (m.verdict !== "adds" || !r.bottom_roles.includes((PL[m.name] || {}).role) || (m.role && !r.bottom_roles.includes(m.role))
-            || (r.bottom_exclude_melee && (m.melee == null ? isMelee(PL[m.name]) : m.melee))
-            || (r.bottom_exclude_specs || []).includes(m.spec || (PL[m.name] || {}).spec)) continue;
-          const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0, trapped:0}); x.n += m.n; x.total += m.total; x.fights++; x.trapped += m.trapped || 0; }
-        const all = Object.values(g).map(x => ({...x, avg: x.n / x.fights})).sort((a,b) => a.avg - b.avg || a.name.localeCompare(b.name));
-        all.forEach((x,i) => { x.rank = i && all[i-1].avg === x.avg ? all[i-1].rank : i + 1; });
-        const rowsB = all.filter(x => x.rank <= bottomCut(r, all.length)), trapCol = r.credit_trapped ? [{label:"갇힌 회차",cls:"num"}] : [];
+        const {all, rowsB} = bottomRows(r, mine, PL), trapCol = r.credit_trapped ? [{label:"갇힌 회차",cls:"num"}] : [];
         cards.push(itemCard({kind:"낮은 순위", cls:"low", title:r.label, desc:r.desc_bad, stat: all.length ? (bottomCut(r, all.length) ? `비교 대상 ${all.length}명 중 아래 ${bottomCut(r, all.length)}명` : `비교 대상이 ${all.length}명뿐이라 순위를 매기지 않음`) : null,
           body: [rowsB.length ? foldTable([{label:"아래에서",cls:"num"},{label:"캐릭터"},{label:"트라이당",cls:"num"},{label:"합계",cls:"num"},{label:"전체 딜 중",cls:"num"},{label:"참여 트라이",cls:"num"}].concat(trapCol),
-            rowsB.map(x => ({cells:[fmt(x.rank), whoCell(x.name), h("b", null, fmt(Math.round(x.avg))), fmt(x.n), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)].concat(r.credit_trapped ? [x.trapped ? fmt(x.trapped) + "회" : "–"] : [])}))) : iempty(NONE)]}));
+            rowsB.map(x => ({cells:[fmt(x.rank), whoAgain(again, x.name), h("b", null, fmt(Math.round(x.avg))), fmt(x.n), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)].concat(r.credit_trapped ? [x.trapped ? fmt(x.trapped) + "회" : "–"] : [])}))) : iempty(NONE)]}));
         continue;
       }
       if (r.type === "tick_over" || r.type === "enemy_buff_hold"){   // 공동 귀책: 귀책자별 트라이당 평균, 발생 목록은 접어 둔다
@@ -1322,7 +1412,7 @@ function viewMiss(){
       else {
         if (line) body.push(h("div", {class:"sline"}, line));
         body.push(rows.length ? foldTable([{label:"캐릭터"},{label:"횟수",cls:"num"}].concat(hasCh ? [{label:"판정된 기회",cls:"num"}] : [], [{label:"발생 (트라이 · 시각 · 내용)",cls:"txt"}]),
-          rows.map(x => ({cells:[whoCell(x.name), h("b", null, fmt(x.list.length))].concat(hasCh ? [x.chances == null ? "–" : `${x.chances}회 중`] : [], [occList(when, x.list, detail)])}))) : iempty(noRows || CLEAN));
+          rows.map(x => ({cells:[whoAgain(again, x.name), h("b", null, fmt(x.list.length))].concat(hasCh ? [x.chances == null ? "–" : `${x.chances}회 중`] : [], [occList(when, x.list, detail)])}))) : iempty(noRows || CLEAN));
       }
       cards.push(itemCard({kind: KIND[r.type] || "실수", cls:"hit", title, desc, body, stat: mine.length ? stat : null}));
     }
@@ -1331,7 +1421,8 @@ function viewMiss(){
   }
   root.append(introCard(`네임드별 기믹 실수 — ${zone.name} · ${wk === "all" ? "전체 기간" : WL[wk]}`,
     ["네임드마다 정해 둔 기믹을 로그의 위치·공격 기록으로 판정합니다. 판정 기준은 항목마다 오른쪽의 (!) 단추를 누르면 나오고, 시각을 누르면 해당 전투 로그가 열립니다.",
-     "위치 기록이 부족해 판정하지 못한 경우는 실수로 세지 않습니다. 표는 4줄까지만 보이고 나머지는 '더 보기'로 펼칩니다."], boxes, counts));
+     "위치 기록이 부족해 판정하지 못한 경우는 실수로 세지 않습니다. 표는 4줄까지만 보이고 나머지는 '더 보기'로 펼칩니다.",
+     prev ? `'전주에도 실수' 딱지는 ${WL[prev.week]}에도 같은 항목에서 실수한 사람입니다(여럿이 함께 책임지는 공동 귀책 항목은 달지 않습니다).` : null].filter(Boolean), boxes, counts));
   if (boxes.length) root.append(...boxes);
   else root.append(h("div", {class:"card empty"}, mrules.length ? "이 기간에 기믹 규칙이 있는 네임드의 전투가 없습니다." : "이 공격대에 등록된 기믹 규칙이 없습니다. rules.yaml 의 mechanics 에 추가하면 표시됩니다."));
   if (noFight.length || (noRule.length && boxes.length)) root.append(h("p", {class:"note", style:{margin:"0 4px"}},
@@ -1367,6 +1458,7 @@ function viewGood(){
   const grules = (DS.rules.mechanics || []).filter(r => r.configured && isGoodRule(r));
   const plays = (DS.plays || []).filter(inW), when = fightRefs(), NONE = "이 기간에 기록이 없습니다(아직 수집 전이거나 발생하지 않음).";
   const more = (r, shown, total) => total > shown ? h("div", {class:"fnote"}, `${r.top}위까지만 표시합니다(동률 포함 ${shown}명 / 기록이 있는 ${total}명).`) : null;
+  const prev = prevWeekData(zid);
   const boxes = [], counts = [], noFight = [];
   for (const e of encs){
     const rules = grules.filter(r => r.encounter_id === 0 || r.encounter_id === e.id);
@@ -1376,6 +1468,8 @@ function viewGood(){
     const cards = [];
     for (const r of rules){
       const mine = plays.filter(m => m.enc === e.id && m.key === r.key);
+      // 순위 아래에 전주 같은 항목의 순위를 작은 글씨로 붙인다
+      const pr = prev ? prevGoodRanks(e.id, r, prev) : null, rkc = x => pr ? h("span", {class:"rkp"}, rankCell(x.rank), prevTag(x.rank, pr[x.name])) : rankCell(x.rank);
       let title = `${r.label} ${r.praise || ""}`.trim() + (r.unverified ? " (검증 전)" : ""), stat = null, desc = r.desc_good, body = [];
       if (r.type === "debuff_clear"){
         const g = {};
@@ -1383,14 +1477,14 @@ function viewGood(){
         const fast = mine.filter(m => m.verdict === "fast").length, {rows, total} = rankTop(Object.values(g).filter(x => x.list.length), x => x.list.length, r.top);
         if (mine.length) stat = [h("b", null, fmt(fast)), `회 / 걸림 ${fmt(mine.length)}회`];
         body = !mine.length ? [iempty(NONE)] : [rows.length ? foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"횟수",cls:"num"},{label:"걸린 횟수",cls:"num"},{label:"발생 (트라이 · 시각 · 걸린 시간)",cls:"txt"}],
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.list.length)), `${x.chances}회 중`, occList(when, x.list, m => `${m.sec}초`)]}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total)];
+          rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, fmt(x.list.length)), `${x.chances}회 중`, occList(when, x.list, m => `${m.sec}초`)]}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total)];
       } else if (r.type === "cooldown_use"){
         const info = mine.filter(m => m.verdict === "info"), popped = sum(info.map(m => +m.popped || 0)), g = {};
         for (const m of mine){ if (m.verdict !== "ontime") continue; const x = (g[m.name] = g[m.name] || {name:m.name, list:[], tries:new Set()}); x.list.push(m); x.tries.add(m.report+"#"+m.fight); }
         const all = Object.values(g), {rows, total} = rankTop(all, x => x.list.length, r.top);
         if (info.length) stat = `등장 ${fmt(popped)}회 · 쓴 사람 ${all.length}명`;
         body = !info.length ? [iempty(NONE)] : [rows.length ? foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"쓴 쿨기 수",cls:"num"},{label:"트라이",cls:"num"},{label:"발생 (트라이 · 시각 · 기술 · 등장 기준 초)",cls:"txt"}],
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.list.length)), fmt(x.tries.size), occList(when, x.list, m => `${m.spell} ${m.sec >= 0 ? "+" : ""}${m.sec}초`)]}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total)];
+          rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, fmt(x.list.length)), fmt(x.tries.size), occList(when, x.list, m => `${m.spell} ${m.sec >= 0 ? "+" : ""}${m.sec}초`)]}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total)];
       } else if (r.type === "add_damage"){
         const info = mine.filter(m => m.verdict === "info"), g = {};
         for (const m of mine){ if (m.verdict !== "adds") continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, total:0, fights:0, trapped:0}); x.n += m.n; x.total += m.total; x.fights++; x.trapped += m.trapped || 0; }
@@ -1400,27 +1494,27 @@ function viewGood(){
         if (info.length){ stat = (r.named ? "대상이 나온 전투 " : "전투 ") + fmt(info.length) + "회";
           desc = [r.desc_good, r.named ? `대상: ${uniq("adds")}` : `넴드로 본 대상: ${uniq("bosses")} (${basis}) · 쫄로 본 대상: ${uniq("adds")}`]; }
         body = !info.length ? [iempty(NONE)] : [rows.length ? foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"합계",cls:"num"},{label:"전체 딜 중",cls:"num"},{label:"참여 트라이",cls:"num"}].concat(r.credit_trapped ? [{label:"갇힌 회차",cls:"num"}] : []),
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.n)), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)].concat(r.credit_trapped ? [x.trapped ? fmt(x.trapped) + "회" : "–"] : [])}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total),
+          rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, fmt(x.n)), x.total ? Math.round(x.n / x.total * 100) + "%" : "–", fmt(x.fights)].concat(r.credit_trapped ? [x.trapped ? fmt(x.trapped) + "회" : "–"] : [])}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total),
           r.credit_trapped && info.some(m => m.waves) ? h("div", {class:"fnote"}, info.some(m => m.credit) ? `회차 ${sum(info.map(m => (m.waves || []).length))}번 · 갇힌 사람 ${sum(info.map(m => sum((m.waves || []).map(w => w.trapped.length))))}명에게 평균 딜 반영` : "위치 기록을 받지 못해 평균 딜을 넣지 못했습니다(다음 수집에서 다시 받습니다).") : null];
       } else if (r.type === "target_switch" || r.type === "target_priority"){     // 비율로 순위를 매기는 항목
         const sw = r.type === "target_switch", all = rateRows(r, mine).filter(x => x.rate > 0), {rows, total} = rankTop(all, x => x.rate, r.top);
         if (all.length) stat = `판정 ${all.length}명`;
         body = !mine.some(m => m.name) ? [iempty(NONE)] : [rows.length ? foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"비율",cls:"num"},{label: sw ? "빠른 전환" : "지킨 타격",cls:"num"},{label: sw ? "참여한 묶음" : "전체 타격",cls:"num"}],
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, Math.round(x.rate * 100) + "%"), fmt(x.ok), fmt(x.all)]}))) : iempty("이 기간에 순위를 매길 만큼의 기록이 없습니다."), more(r, rows.length, total)];
+          rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, Math.round(x.rate * 100) + "%"), fmt(x.ok), fmt(x.all)]}))) : iempty("이 기간에 순위를 매길 만큼의 기록이 없습니다."), more(r, rows.length, total)];
       } else if (r.type === "ally_target" || r.type === "debuff_splash" || r.type === "hits_per_cast"){
         const dmg = r.type === "ally_target", pick = r.type === "debuff_splash" ? "clean" : "single", g = {};
         for (const m of mine){ if (!m.name) continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, all:0}); x.all++; x.n += dmg ? m.n : (m.verdict === pick ? 1 : 0); }
         const all = Object.values(g).filter(x => x.n > 0), {rows, total} = rankTop(all, x => x.n, r.top);
         if (all.length) stat = dmg ? `합계 ${fmt(sum(all.map(x => x.n)))} · ${all.length}명` : `합계 ${fmt(sum(all.map(x => x.n)))}회 · ${all.length}명`;
         body = !all.length ? [iempty("이 기간에 기록이 없습니다.")] : [foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label: dmg ? "준 피해" : "횟수",cls:"num"},{label: dmg ? "판정된 회차" : "걸린 횟수",cls:"num"}],
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.n)), fmt(x.all)]}))), more(r, rows.length, total)];
+          rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, fmt(x.n)), fmt(x.all)]}))), more(r, rows.length, total)];
       } else if (r.type === "hit_count"){          // 맞아 준 횟수(탱커가 대신 맞는 기술)
         const g = {};
         for (const m of mine){ if (m.verdict !== "hit") continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, tries:new Set()}); x.n++; x.tries.add(m.report+"#"+m.fight); }
         const all = Object.values(g), {rows, total} = rankTop(all, x => x.n, r.top), tot = sum(all.map(x => x.n));
         if (all.length) stat = `합계 ${fmt(tot)}회 · ${all.length}명`;
         body = !all.length ? [iempty("이 기간에 기록이 없습니다.")] : [foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"맞은 횟수",cls:"num"},{label:"전체 중",cls:"num"},{label:"트라이",cls:"num"}],
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.n)), tot ? Math.round(x.n / tot * 100) + "%" : "–", fmt(x.tries.size)]}))), more(r, rows.length, total)];
+          rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, fmt(x.n)), tot ? Math.round(x.n / tot * 100) + "%" : "–", fmt(x.tries.size)]}))), more(r, rows.length, total)];
       } else if (r.type === "heal_target"){        // 지정한 아군 NPC 를 치유한 양
         const info = mine.filter(m => m.verdict === "info"), g = {};
         for (const m of mine){ if (m.verdict !== "heal") continue; const x = (g[m.name] = g[m.name] || {name:m.name, n:0, fights:0}); x.n += m.n; x.fights++; }
@@ -1428,7 +1522,7 @@ function viewGood(){
         title = r.label;
         if (info.length) stat = `합계 ${fmt(tot)} · ${all.length}명`;
         body = !info.length ? [iempty(NONE)] : [foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"치유량",cls:"num"},{label:"전체 중",cls:"num"},{label:"치유한 트라이",cls:"num"}],
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.n)), tot ? Math.round(x.n / tot * 100) + "%" : "–", fmt(x.fights)]}))), more(r, rows.length, total)];
+          rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, fmt(x.n)), tot ? Math.round(x.n / tot * 100) + "%" : "–", fmt(x.fights)]}))), more(r, rows.length, total)];
       } else if (r.type === "dispel_count" || r.type === "interrupt_count" || r.type === "cast_count"){
         const g = {}, u = r.unit || "해제", isD = r.type === "dispel_count";
         for (const m of mine){ const x = (g[m.name] = g[m.name] || {name:m.name, n:0, excluded:0, fights:0}); x.n += m.n; x.excluded += m.excluded; x.fights++; }
@@ -1436,7 +1530,7 @@ function viewGood(){
         title = r.label;
         if (all.length) stat = `합계 ${fmt(sum(all.map(x => x.n)))}회 · ${all.length}명`;
         body = !all.length ? [iempty("이 기간에 기록이 없습니다.")] : [foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:u + " 횟수",cls:"num"},{label:u + "한 트라이",cls:"num"}].concat(anyEx ? [{label:"제외한 '본진에서 풀림'",cls:"num"}] : []),
-          rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.n)), fmt(x.fights)].concat(anyEx ? [x.excluded ? fmt(x.excluded) + "회" : "–"] : [])}))), more(r, rows.length, total)];
+          rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, fmt(x.n)), fmt(x.fights)].concat(anyEx ? [x.excluded ? fmt(x.excluded) + "회" : "–"] : [])}))), more(r, rows.length, total)];
       } else {                                      // 걸린 뒤 빠른 이동
         const g = {};
         for (const m of mine){ const x = (g[m.name] = g[m.name] || {name:m.name, list:[], chances:0}); if (DECIDED.has(m.verdict)) x.chances++; if (m.verdict === "quick") x.list.push(m); }
@@ -1444,7 +1538,7 @@ function viewGood(){
         if (mine.length) stat = [h("b", null, fmt(mine.filter(m => m.verdict === "quick").length)), "회"];
         body = !mine.length ? [iempty(NONE)] : [h("div", {class:"sline"}, moveSummary(r, mine)),
           rows.length ? foldTable([{label:"순위",cls:"num"},{label:"캐릭터"},{label:"횟수",cls:"num"},{label:"판정된 기회",cls:"num"},{label:"발생 (트라이 · 시각 · 늦어도 출발한 시각)",cls:"txt"}],
-            rows.map(x => ({cells:[rankCell(x.rank), whoCell(x.name), h("b", null, fmt(x.list.length)), `${x.chances}회 중`, occList(when, x.list, m => `${m.sec}초`)]}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total)];
+            rows.map(x => ({cells:[rkc(x), whoCell(x.name), h("b", null, fmt(x.list.length)), `${x.chances}회 중`, occList(when, x.list, m => `${m.sec}초`)]}))) : iempty("이 기간에 확인된 기록이 없습니다."), more(r, rows.length, total)];
       }
       cards.push(itemCard({cls:"good", title, stat, desc, body}));
     }
