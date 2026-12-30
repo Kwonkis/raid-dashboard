@@ -956,6 +956,7 @@ mechanics:
     debuff_ids: [1292375, 1292376]
     window_seconds: 3
     roles: [dps]
+    mistake_exclude_specs: [Subtlety, Feral, Affliction]   # 잠행 도적·야성 드루이드·고통 흑마법사는 실수로 세지 않는다(잘한 점 '대상 딜' 순위에는 그대로)
     mistake: 3초 내 대상 딜 없음
     praise: 대상 딜
   # 리부스와 달리샤 — 폭발적인 대단원(Out With a Bang): 디버프(1292397 리부스 / 1292407 달리샤)가 6초 뒤 풀리면서 터진다(1292406)
