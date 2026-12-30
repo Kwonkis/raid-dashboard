@@ -207,6 +207,8 @@ def normalize_rules(raw: dict | None) -> dict:
                 "bottom_exclude_melee": bool(r.get("bottom_exclude_melee", False)),   # 낮은 순위 비교에서 근접 딜러 제외
                 # 낮은 순위 비교에서 뺄 특성(그 전투의 특성, 로그의 영어 이름. 예: [Feral, Subtlety]) — 잘한 점 순위에는 영향 없음
                 "bottom_exclude_specs": [str(c) for c in (r.get("bottom_exclude_specs") or [])],
+                # ally_target: 실수 판정에서만 뺄 특성(그 전투의 특성, 로그의 영어 이름) — 준 피해(잘한 점 순위)에는 그대로 센다
+                "mistake_exclude_specs": [str(c) for c in (r.get("mistake_exclude_specs") or [])],
                 # cooldown_use: '시작하자마자 사용'(실수) 판정에서만 뺄 기술 ID — 등장 때 사용(잘한 점)에는 그대로 센다
                 "early_exclude_ids": [int(x) for x in (r.get("early_exclude_ids") or [])],
                 "bottom": int(r.get("bottom") or 0),

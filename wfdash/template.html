@@ -1367,7 +1367,8 @@ function viewMiss(){
           stat = [h("b", null, fmt(w)), `건 / 판정 ${fmt(jd.length)}건`];
         } else if (r.type === "ally_target"){
           if (!r.unverified) tally.miss += cnt("late");
-          line = `걸림 ${fmt(nInfo)}회 — ${r.window}초 내 공격 ${cnt("ok")}건 · 없음 ${cnt("late")}건` + (cnt("skip") ? ` · ${r.window}초 전에 끝나 판정하지 않은 ${cnt("skip")}건` : "");
+          line = `걸림 ${fmt(nInfo)}회 — ${r.window}초 내 공격 ${cnt("ok")}건 · 없음 ${cnt("late")}건` + (cnt("skip") ? ` · ${r.window}초 전에 끝나 판정하지 않은 ${cnt("skip")}건` : "")
+            + (cnt("exempt") ? ` · 판정에서 뺀 특성 ${cnt("exempt")}건` : "");
           stat = [h("b", null, fmt(cnt("late"))), `건 / 판정 ${fmt(cnt("ok") + cnt("late"))}건`];
         } else if (r.type === "debuff_splash"){
           tally.miss += cnt("splash");
@@ -1391,7 +1392,7 @@ function viewMiss(){
         else if (r.type === "fixate_touch"){ if (m.verdict === "touch") x.list.push(m); x.chances = null; }
         else if (r.type === "target_switch"){ x.chances++; if (m.verdict === "late") x.list.push(m); }
         else if (r.type === "target_priority"){ x.chances++; if (m.bad > 0) x.list.push(m); }
-        else if (r.type === "ally_target"){ if (m.verdict !== "skip") x.chances++; if (m.verdict === "late") x.list.push(m); }
+        else if (r.type === "ally_target"){ if (m.verdict !== "skip" && m.verdict !== "exempt") x.chances++; if (m.verdict === "late") x.list.push(m); }
         else if (r.type === "debuff_splash"){ x.chances++; if (m.verdict === "splash") x.list.push(m); }
         else if (r.type === "hits_per_cast"){ x.chances++; if (m.verdict === "multi") x.list.push(m); }
         else { x.list.push(m); x.chances = null; }

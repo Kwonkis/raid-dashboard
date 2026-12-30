@@ -1367,6 +1367,9 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                             hit_ = rd_["by"].get(ap_)
                             # 디버프가 window 초를 채우기 전에 끝난 회차는 '늦음'을 가리지 않는다
                             verdict_ = "ok" if hit_ and hit_["sec"] <= rule["window"] else "skip" if rd_["dur"] < rule["window"] else "late"
+                            # 실수 판정에서 빼기로 한 특성(mistake_exclude_specs)은 늦었는지를 가리지 않는다. 준 피해는 그대로 남겨 잘한 점 순위에 쓴다
+                            if _fight_kind(ap_, actors, roles)["spec"] in rule["mistake_exclude_specs"]:
+                                verdict_ = "exempt"
                             play(rule, "ally", ap_, rd_["t"], verdict_, sec=hit_["sec"] if hit_ else None, n=hit_["n"] if hit_ else 0)
                             if verdict_ == "late" and not rule["unverified"]:
                                 mech_blame.setdefault(ap_, []).append(f"{rule['label']} {rule['mistake']}")
@@ -1784,6 +1787,8 @@ def build_dataset(cfg: dict, rules: dict, demo: bool = False) -> dict:
                           "desc_bad": f"디버프가 걸린 아군을 걸린 뒤 {r['window']:g}초 안에 한 번도 치지 않은 경우입니다. 같은 순간에 "
                                       f"여러 명이 걸리면 그중 누구를 쳐도 됩니다. 디버프가 {r['window']:g}초 전에 끝난 회차, 본인이 걸린 회차, "
                                       "그 전에 사망한 사람, 아무도 치지 않은 회차는 판정하지 않습니다." + (f" {'·'.join(skip)}는 세지 않습니다." if skip else "")
+                                      + (f" {'·'.join(BLAME_KO.get(x, x) for x in r['mistake_exclude_specs'])}는 바로 딜을 넣기 어려운 특성이라 "
+                                         "실수로 세지 않습니다(준 피해는 잘한 점 순위에 그대로 나옵니다)." if r["mistake_exclude_specs"] else "")
                                       + (" ※ 아직 실제 기록으로 확인하지 않은 항목이라 판정 점수에는 넣지 않습니다." if r["unverified"] else ""),
                           "desc_good": "디버프가 걸려 있는 동안 그 아군에게 준 피해의 합계입니다(소환수의 피해는 주인에게 합칩니다)."})
         elif r["type"] == "debuff_splash":
